@@ -1,0 +1,175 @@
+# SENTINEL X — TODO
+
+Live task list. Updated at the end of every phase and after the hardening
+audit. `[x]` = implemented **and** covered by a passing test or a verified
+manual check. Unchecked items are genuinely not done or not verified on this
+machine — see the note next to each.
+
+## Phase 9 — Hardening audit fixes (verified)
+- [x] Global settings: typed validation on write (`400 invalid_setting_value`,
+      booleans rejected, ranges enforced), re-validation on read with fallback
+      to defaults (`Invalid stored value … using default`), read-only policy
+      keys (`security.require_consent`, `security.scan_max_probes`)
+      — `app/services/settings_store.py`, `api/routes/admin.py`,
+      `tests/test_settings_runtime.py`, live check against a DB with a junk row
+- [x] Retention worker: purges expired telemetry and security events on an
+      interval, audit log untouched — `app/services/retention.py`, `main.py`,
+      `tests/test_settings_runtime.py`
+- [x] Scan kinds: `bruteforce` removed from dispatch and dashboard, rejected
+      before validation/cooldown/lookup with `400 unsupported_scan`, no job row
+      created — `services/scan.py`, `api/routes/security.py`,
+      `dashboard/src/pages/ScansPage.tsx`, `tests/test_settings_runtime.py`
+- [x] Scan defaults and probe budget: empty ports use validated
+      `security.scan_default_ports`; `hosts × ports ≤ scan_max_probes` (2048)
+      on backend and agent (`MAX_PORTS=1024`, `MAX_TARGETS=256`, `MAX_PROBES=2048`)
+      — `services/allowlist.py`, `services/scan.py`,
+      `windows-agent/sentinel_agent/scanner.py`, `tests/test_scanner_limits.py`
+- [x] Remote session options: server-side validation (screen `fps` 1–15,
+      `quality` 20–90, `monitor` 0–8; other kinds reject options), defaults
+      filled from settings, invalid input → `400 invalid_session_options`
+      — `services/remote.py`, `api/routes/remote.py`, `tests/test_remote.py`
+- [x] Screen frames broadcast only to `admin`/`operator` dashboards (viewers
+      excluded) — `websocket/hub.py`, `ws_dashboard.py`, `ws_agent.py`,
+      `tests/test_remote.py`
+- [x] Logout accepts valid access token and/or refresh token; works with an
+      expired/garbage bearer; idempotent; revokes the session
+      — `api/routes/auth.py`, `tests/test_auth.py`, live check
+- [x] Dashboard: removed duplicate `BrowserRouter`; logout sends the refresh
+      token and resets client preferences; settings page uses typed controls
+      (`number`/`agent`/`ports`/`boolean`/`text`) with local validation, success
+      notice, WS live reload; `dashboard.refresh_ms` and
+      `dashboard.default_agent` take effect across pages via
+      `ClientSettingsProvider`; scans page has no bruteforce option and explains
+      defaults/probe cap; remote page sends `{}` options and shows server-filled
+      values — `dashboard/src/**`
+- [x] Backend can serve the built dashboard from `SENTINEL_DASHBOARD_DIST` with
+      SPA fallback, reserved API/WS paths and path-traversal guard
+      — `app/main.py`, `tests/test_settings_runtime.py`, live check
+- [x] Ruff configured in both Python projects and clean; lint-driven fixes
+      (`StrEnum`, `B023`, `RUF006`, `SIM*`, long lines)
+- [x] Docs updated: `README.md`, `dashboard/README.md`, `docs/api.md`,
+      `docs/installation.md`, `docs/security.md`
+- [x] Verification after the audit: backend **114 passed**, agent **110 passed,
+      1 skipped**, dashboard **2 passed**, `npm run build` OK,
+      `scripts/smoke_e2e.py` E2E PASSED, live run of settings fallback /
+      validation / scan / remote / logout / single-origin SPA checks
+
+## Phase 8 — Mechanical enclosure CAD
+- [x] Parametric OpenSCAD enclosure source
+- [x] 105 x 165 x 30 mm front, rear and internal frame geometry
+- [x] Individual STL exports for front, rear, frame, bezel, buttons and covers
+- [x] Antenna support, desk stand and dimensioned assembly views
+- [x] Assembly instructions, BOM and component-clearance checklist
+- [ ] Final mounting holes after exact PCB dimensions are supplied
+- [ ] Printed-fit verification and screw/insert fit test
+
+## Phase 1 — Analysis, architecture, monorepo, docs
+- [x] Inspect environment (Python 3.14.3, Node 24.14, npm 11.9)
+- [x] Confirm board/display unknown → configurable board profiles
+- [x] Monorepo layout
+- [x] `docs/architecture.md`
+- [x] `docs/hardware.md` (missing hardware info listed)
+- [x] `.gitignore`
+- [x] `TODO.md`
+
+## Phase 2 — Backend (FastAPI, SQLite, JWT, WebSockets) ✅
+- [x] Core: settings, structured errors, security (argon2 + JWT), rate limiter
+- [x] DB models + relationships + indexes + Alembic migration
+- [x] Auth: login / logout / refresh (rotation + reuse detection) / me, lockout,
+      password change, single-use WS tickets
+- [x] Devices: register (admin, one-time key), list, get, rename, rotate key,
+      delete, presence; live socket closed on rotation/deletion
+- [x] WebSocket hub: `/ws/agent`, `/ws/device`, `/ws/dashboard`, presence fan-out,
+      heartbeat timeouts, supervised disconnect cleanup
+- [x] Agent RPC bridge + `/api/monitor/{system,network,processes,history}` +
+      guarded process termination
+- [x] Remote sessions: create/list/stop + consent resolution (`session.consent`) +
+      automatic stop on agent disconnect
+- [x] Security events: list/filter/get/ack + `POST /api/security/scan` (allowlist,
+      host/port caps, cooldown, per-user rate limit) + scans/results/network
+      devices/summary
+- [x] Audit logging on privileged actions (auth, devices, scans, remote sessions,
+      process termination, event ack, settings)
+- [x] Global settings with typed validation, read-time fallback, read-only policy
+      keys and retention worker (Phase 9)
+- [x] Tests: 114 passing (auth, devices, RBAC, allowlist, monitor, remote incl.
+      terminal/file operations, scans, events, rate limits, WS
+      agent/device/dashboard, headers/CORS/TrustedHost, settings runtime)
+- [x] Docs: `api.md`, `installation.md`, `security.md`, top-level `README.md`
+- [x] Alembic: initial migration autogenerated, `upgrade head`/`downgrade base`
+      and `alembic check` verified on a fresh SQLite database
+- [x] Requirements files (runtime + dev) and `.env.example`
+
+**Phase 2 verification:** `cd backend; python -m pytest` → `114 passed`.
+
+## Phase 3 — Windows Agent ✅
+- [x] Secure config + credential store (file ACL restricted to user/SYSTEM/Admins), strict validation
+- [x] WS client with reconnect/backoff, TLS verification, heartbeat, fatal-stop on key revocation
+- [x] System monitoring (psutil): CPU, RAM, disk, network, OS, uptime, processes
+- [x] Process monitor + guarded termination (critical-process denylist, agent self-protection)
+- [x] Remote screen: consent gate, visible status window, start/stop, JPEG frame streaming
+- [x] File manager: configured roots only, traversal/ADS/symlink-escape prevention, atomic writes
+- [x] Restricted terminal: strict allowlist, bounded arguments, timeout/output caps, full audit
+- [x] Security telemetry: periodic ARP cache watcher (`arp.update`)
+- [x] Emergency disconnect (`Ctrl+Alt+End`, visible window button), session expiry
+- [x] Backend endpoints for consented terminal and file list/read/write operations
+- [x] Scanner limits aligned with backend: 1024 ports, 256 targets, 2048 probes per scan
+- [x] Tests: 110 passing + 1 platform skip (allowlist, path jail, denylist, consent, RPC, CLI, scanner limits)
+- [x] Real end-to-end smoke (`scripts/smoke_e2e.py`) against a backend process
+- [x] Docs: `windows-agent/README.md`, API/installation/security updates
+
+**Phase 3 verification:** `cd windows-agent; ..\.venv\Scripts\python -m pytest`
+→ `110 passed, 1 skipped`; `cd backend; ..\.venv\Scripts\python -m pytest` →
+`114 passed`; `python scripts/smoke_e2e.py` → E2E PASSED.
+
+Deferred to Phase 6: connection-anomaly detection, new-listener detection and an
+opt-in local mock-login brute-force simulation. The agent does not implement a
+brute-force RPC method, so the backend rejects `kind: "bruteforce"` with
+`400 unsupported_scan` instead of creating a doomed job.
+
+## Phase 4 — React Dashboard
+- [x] Vite + TS + Tailwind + Recharts scaffold, design system
+- [x] Auth flow (login, refresh, protected routes), logout sends refresh token
+- [x] WS client hook with reconnect + live presence/events
+- [x] 13 routes wired to real APIs, explicit disconnected states
+- [x] Production build passes, no mock data in production views
+- [x] Settings page with typed controls, local validation, success notice, live reload
+- [x] Admin preferences applied in the client: `dashboard.refresh_ms`, `dashboard.default_agent`
+- [x] Component/integration/E2E tests: currently only 2 vitest unit tests
+      (formatters). Not verified: rendered page behaviour under automated tests
+      (manual browser checks were done during the audit).
+
+## Phase 5 — ESP32-S3 Firmware
+- [x] Board profile layer (`none` serial-only profile, no hardcoded GPIOs)
+- [x] Wi-Fi station, passive scan, reconnect and device WebSocket transport
+- [x] Hello, telemetry, ping/pong and backend key header protocol
+- [x] Protocol-only virtual ESP32 and live dashboard presence test
+- [ ] Verified ESP-IDF firmware build on host (not verified — toolchain/hardware
+      unavailable here; build command documented in `firmware/README.md`)
+- [ ] Required modules: display, input, bluetooth, scanner scheduling, device,
+      security, api client, ws client, event logger, settings, battery
+- [ ] LVGL dark SOC theme, 8-entry menu, status bar, notifications
+- [ ] Backend registration + WSS telemetry from real hardware
+- [ ] Physical BLE scanning, battery ADC, input buttons on a real board
+
+## Phase 6 — Security testing modules
+- [x] Port scanner (allowlisted targets, bounded, logged)
+- [x] Vulnerability assessment (banner/TLS observation + version hints, no exploits)
+- [x] ARP monitoring and snapshot (agent-side, detection only)
+- [ ] Brute-force simulation against a local mock login service (opt-in, future;
+      must not target third-party services)
+- [ ] Intrusion detection (connection patterns, new listeners)
+
+## Phase 7 — Integration, tests, docs, deployment
+- [x] Protocol-only lab simulator (`scripts/simulate_lab.py`) — virtual agent +
+      virtual ESP32 speaking the real WS protocol
+- [ ] End-to-end lab simulation mode with seeded demo data via real protocol
+      (simulator exists, seeding script not written)
+- [x] Windows agent connectivity test
+- [ ] Frontend integration / component tests
+- [x] Backend serves the built dashboard (`SENTINEL_DASHBOARD_DIST`, single origin)
+- [ ] Installation scripts; docker-compose validation (Docker not installed here,
+      so compose cannot be tested locally)
+- [ ] CI workflow (lint + tests on push)
+- [ ] University demonstration guide
+- [ ] Performance check (dashboard bundle is 854 kB — code-splitting not done)

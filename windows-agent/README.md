@@ -1,0 +1,126 @@
+# SENTINEL X — Windows agent
+
+Outbound-only WSS client for monitoring and **consented** remote administration
+of an authorised lab workstation. Implemented and tested in Phase 3.
+
+> **Authorised lab use only.** The agent has no persistence, stealth,
+> keylogging, credential harvesting, AV-evasion or arbitrary-command features.
+
+## What it does
+
+| Area | Implementation |
+|---|---|
+| Transport | One outbound WebSocket to `/ws/agent`; TLS verification always on (`allow_insecure_ws=true` is an explicit local-lab opt-out). No listening sockets. |
+| Reconnect | Capped exponential backoff with jitter (1 s → 60 s); fatal stop on close codes `4401`/`4403` (rotated/deleted key). |
+| Telemetry | Real `psutil` CPU/RAM/swap/disk/network/OS/battery samples every 5 s plus on-demand `system.stats`. |
+| Network inventory | Interfaces, TCP/UDP endpoints, ARP cache; periodic `arp.update`; `arp.snapshot` for the backend inventory view. |
+| Processes | Real process list with a `critical` flag; termination refuses PID ≤ 4, the agent itself and a critical-process denylist. |
+| Remote sessions | `screen`, `terminal`, `file`; always created as `pending` and require a local consent dialog. Denied/timed-out requests are denied; unattended hosts deny by default. |
+| Screen | Consent-gated JPEG frames via `mss` + Pillow, 1–15 fps, downscaled to ≤1600 px, never written to disk. |
+| Terminal | Fixed allowlist (`hostname`, `whoami`, `ipconfig`, `systeminfo`, `ping`, `nslookup`, `netstat`, `arp`, `route`, `tasklist`, `getmac`) with per-command argument validation; no shell, no redirection, no `cmd`/PowerShell; output cap and timeout. |
+| Files | All paths resolved inside configured roots; `..`, alternate data streams, symlink/junction escapes and out-of-root paths are rejected; list/read/write only. |
+| Audit | Every command (including refusals), file operation and session decision is sent to the backend as a security event; the backend also writes its own audit rows. |
+| Visible presence | Always-on-top status window (connection, sessions, file roots) with an Emergency Disconnect button; closing it asks for confirmation. |
+| Emergency stop | `Ctrl+Alt+End` global hotkey and the window button close the socket immediately and stop all sessions. |
+| Configuration | One JSON file with the API key; ACL-restricted to the current user, SYSTEM and Administrators (`icacls /inheritance:r`). No secret is logged. |
+| Installation | Manual, explicit; `init` writes the config and **no autostart, service or scheduled task is created**. |
+
+Not implemented here (Phase 6): active port/vuln/brute-force scans. The agent
+answers those methods with `unsupported_method` rather than fabricating results.
+
+## Install (on the monitored Windows PC)
+
+For an end-user installer, see [the SENTINEL X Windows installer guide](../installer/README.md).
+It provides a per-user wizard, secure backend configuration, Start Menu shortcut,
+optional Desktop shortcut, and an uninstaller that preserves configuration and
+shared files unless the user chooses to remove the configuration.
+
+The source checkout / developer installation steps below remain available for
+development and direct Python use.
+
+From the repository root:
+
+```powershell
+cd sentinel-x
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r windows-agent\requirements.txt
+pip install -r windows-agent\requirements-dev.txt   # tests + smoke script
+```
+
+Register the agent once on the backend (admin):
+
+```powershell
+curl -s https://sentinel.lab/api/devices/register `
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" `
+  -d '{"name":"LAB-PC","kind":"agent"}'
+```
+
+Copy the one-time `api_key` (`sxk_...`) and create the protected config:
+
+```powershell
+cd windows-agent
+..\.venv\Scripts\python -m sentinel_agent init `
+  --server-url https://sentinel.lab `
+  --file-root "$env:USERPROFILE\SentinelXShare" `
+  --api-key "sxk_..."
+```
+
+For a loopback HTTP lab only, add `--allow-insecure-ws` (the agent warns loudly).
+Omit `--no-gui` unless you explicitly want a headless run; the default opens the
+visible status window.
+
+## Run
+
+```powershell
+cd sentinel-x\windows-agent
+..\.venv\Scripts\python -m sentinel_agent run
+```
+
+- The status window stays on top; the backend marks the device online.
+- A remote session request opens a modal consent dialog with a **Deny** and an
+  **Allow** button; it auto-denies after 60 seconds.
+- `Ctrl+Alt+End`, the red window button, and Ctrl+C all disconnect and stop
+  every session. Closing the window asks for confirmation.
+- Headless (`--headless`) has no consent dialog: it runs but denies remote
+  sessions. Use it only when you understand that trade-off.
+- `check` validates config, roots and local metrics without connecting.
+- `init --force` replaces an existing config (rotate keys first).
+
+## Tests
+
+```powershell
+cd sentinel-x\windows-agent
+..\.venv\Scripts\python -m pytest
+```
+
+Coverage: config validation/redaction/ACL save, path-jail traversal/ADS/symlink
+escape/multi-root, command allowlist accept/deny matrix, command execution,
+timeout and output cap, protected-process denylist, monitor shapes and ARP
+parsing, real non-critical process termination, consent grant/deny/stop,
+screen streaming (injected capture), terminal/file RPCs, RPC error handling and
+CLI init/check.
+
+End-to-end against a real backend process (uses a test-only auto-consent
+provider; the product agent never auto-approves):
+
+```powershell
+cd sentinel-x
+.\.venv\Scripts\python scripts\smoke_e2e.py
+```
+
+It starts a temporary backend, registers an agent, verifies telemetry, network,
+processes, a real screen frame, terminal allow/deny, file list/read/write and
+path-traversal refusal, then stops everything.
+
+## Security limits
+
+- The agent runs with the privileges of the account that starts it; run it as a
+  standard user, not an administrator, unless you explicitly need otherwise.
+- The terminal allowlist is diagnostic only. It is not a general shell.
+- File roots are powerful: point them at a dedicated lab folder, never
+  `C:\Users\<you>` or a drive root.
+- The config file contains the device key. Do not copy it into shared folders.
+- The installer uninstaller removes application files and shortcuts; the
+  protected config is removed only after an explicit choice, and shared folder
+  contents are preserved.

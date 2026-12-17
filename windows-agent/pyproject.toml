@@ -1,0 +1,36 @@
+[project]
+name = "sentinel-x-agent"
+version = "0.3.0"
+description = "SENTINEL X Windows monitoring agent (authorised lab use only)"
+requires-python = ">=3.12"
+dependencies = [
+    "psutil>=6.0",
+    "websockets>=15.0",
+    "Pillow>=10.0",
+    "mss>=9.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff>=0.9"]
+
+[project.scripts]
+sentinel-agent = "sentinel_agent.__main__:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "RUF012",
+    "SIM117",
+]

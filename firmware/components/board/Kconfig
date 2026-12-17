@@ -1,0 +1,39 @@
+choice SENTINEL_BOARD_PROFILE
+    prompt "SENTINEL X board profile"
+    default SENTINEL_BOARD_NONE
+
+config SENTINEL_BOARD_NONE
+    bool "Serial-console only (no display or GPIO assumptions)"
+endchoice
+
+menu "SENTINEL X networking"
+config SENTINEL_WIFI_SSID
+    string "Lab Wi-Fi SSID"
+    default ""
+
+config SENTINEL_WIFI_PASSWORD
+    string "Lab Wi-Fi password"
+    default ""
+
+config SENTINEL_BACKEND_URI
+    string "Backend WebSocket URI"
+    default "ws://192.168.1.100:8000/ws/device"
+    help
+        Use ws:// for local lab development or wss:// with a valid TLS CA for production.
+
+config SENTINEL_DEVICE_KEY
+    string "One-time device API key"
+    default ""
+    help
+        Register ESP32 in SENTINEL X dashboard and paste the one-time sxk_ key here.
+
+config SENTINEL_TELEMETRY_SECONDS
+    int "Telemetry interval seconds"
+    range 5 300
+    default 15
+
+config SENTINEL_WIFI_SCAN_MAX
+    int "Maximum passive Wi-Fi scan results"
+    range 1 128
+    default 128
+endmenu

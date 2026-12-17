@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Local secrets & state
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+secrets/
+certs/*.pem
+certs/*.key
+agent_config.json
+dist/
+
+# Node
+node_modules/
+dist/
+.vite/
+*.local
+
+# ESP-IDF
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+firmware/build/
+firmware/arduino/SentinelX/config.h
+installer/.venv-build/
+installer/build/
+installer/__pycache__/
+installer/*.spec
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/

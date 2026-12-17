@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="850" viewBox="0 0 1200 850">
+  <rect width="1200" height="850" fill="#f5f7f8"/>
+  <g font-family="Arial" fill="#18242b">
+    <text x="60" y="55" font-size="28" font-weight="bold">SENTINEL X - EXPLODED ASSEMBLY</text>
+  </g>
+  <g stroke="#29343d" stroke-width="3">
+    <rect x="270" y="95" width="105" height="165" rx="8" fill="#161a1d"/>
+    <rect x="270" y="320" width="105" height="165" rx="8" fill="#30363b"/>
+    <rect x="270" y="545" width="105" height="165" rx="8" fill="#20252b"/>
+  </g>
+  <g stroke="#5ccbd6" stroke-width="3" fill="none">
+    <rect x="290" y="105" width="65" height="50" rx="3"/>
+    <line x1="322" y1="285" x2="322" y2="305"/><line x1="322" y1="500" x2="322" y2="520"/>
+  </g>
+  <g font-family="Arial" font-size="20" fill="#18242b">
+    <text x="420" y="150">1. Display bezel</text>
+    <text x="420" y="230">2. Front shell</text>
+    <text x="420" y="405">3. Internal mounting frame</text>
+    <text x="420" y="605">4. Rear shell / battery cover</text>
+  </g>
+  <g stroke="#8a969d" stroke-width="2" stroke-dasharray="8 6">
+    <line x1="420" y1="144" x2="376" y2="144"/>
+    <line x1="420" y1="224" x2="376" y2="224"/>
+    <line x1="420" y1="399" x2="376" y2="399"/>
+    <line x1="420" y1="599" x2="376" y2="599"/>
+  </g>
+  <g font-family="Arial" font-size="16" fill="#53626a">
+    <text x="60" y="785">Use M2/M2.5 screws; verify PCB dimensions and all clearances before final assembly.</text>
+  </g>
+</svg>

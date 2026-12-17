@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700" viewBox="0 0 1400 700">
+  <rect width="1400" height="700" fill="#f5f7f8"/>
+  <g font-family="Arial" fill="#18242b" font-size="22" font-weight="bold">
+    <text x="40" y="40">SENTINEL X - FRONT / REAR / SIDE VIEWS</text>
+  </g>
+  <g stroke="#29343d" stroke-width="3">
+    <rect x="120" y="120" width="105" height="165" rx="8" fill="#20252b"/>
+    <rect x="360" y="120" width="105" height="165" rx="8" fill="#161a1d"/>
+    <rect x="650" y="120" width="300" height="165" rx="8" fill="#20252b"/>
+  </g>
+  <g fill="#9ecbd0" stroke="#29343d" stroke-width="2">
+    <rect x="140" y="145" width="65" height="50" rx="3"/>
+  </g>
+  <g fill="#55a6b1" stroke="#29343d" stroke-width="2">
+    <circle cx="172" cy="225" r="5"/><circle cx="172" cy="245" r="5"/>
+  </g>
+  <g stroke="#29343d" stroke-width="2" fill="#30363b">
+    <rect x="380" y="145" width="65" height="115" rx="5"/>
+  </g>
+  <g font-family="Arial" fill="#18242b" font-size="18">
+    <text x="138" y="330">FRONT</text><text x="378" y="330">REAR</text><text x="780" y="330">RIGHT SIDE - 30 mm</text>
+  </g>
+  <g stroke="#5ccbd6" stroke-width="3" fill="none">
+    <line x1="650" y1="120" x2="950" y2="120"/><line x1="650" y1="285" x2="950" y2="285"/>
+  </g>
+</svg>
