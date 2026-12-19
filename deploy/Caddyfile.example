@@ -1,0 +1,13 @@
+# SENTINEL X — Caddy HTTPS/WSS reverse proxy template
+#
+# 1. Replace sentinel.example.com with your DNS name (A/AAAA -> this host).
+# 2. Keep uvicorn bound to 127.0.0.1:8000 (see docs/remote-access.md).
+# 3. Caddy obtains/renews TLS automatically and upgrades WebSockets
+#    (/ws/agent, /ws/device, /ws/dashboard) transparently.
+# 4. By default Caddy sets X-Forwarded-For from the real client address and
+#    does not trust client-supplied values unless trusted_proxies is set.
+
+sentinel.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}

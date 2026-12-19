@@ -162,6 +162,96 @@ async def rotate_key(
     return RotatedKey(device_id=device.device_id, api_key=generated.key)
 
 
+@router.post("/{device_id}/revoke-sessions", response_model=dict)
+async def revoke_device_sessions(
+    device_id: str,
+    request: Request,
+    ctx: AuthContext = AdminAuth,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Close any live WebSocket connection for this device and stop its remote sessions.
+
+    The device may reconnect with its existing key unless it is disabled or its
+    key is rotated; use ``/{device_id}/disable`` for a hard revocation.
+    """
+    device = _get_device(db, device_id)
+    hub = request.app.state.hub
+    was_online = hub.is_online(device.device_id)
+    if was_online:
+        await hub.close_peer(device.device_id, code=4004, reason="sessions revoked by administrator")
+    if device.agent is not None:
+        await stop_all_for_agent(db, hub, device.agent, "sessions revoked by administrator")
+    ip, user_agent = client_meta(request)
+    audit.record(
+        db,
+        action="devices.revoke_sessions",
+        actor=ctx.user,
+        resource_type="device",
+        resource_id=device.device_id,
+        ip_address=ip,
+        user_agent=user_agent,
+        details={"was_online": was_online},
+    )
+    db.commit()
+    return {"ok": True, "device_id": device.device_id, "disconnected": was_online}
+
+
+@router.post("/{device_id}/disable", response_model=DeviceOut)
+async def disable_device(
+    device_id: str,
+    request: Request,
+    ctx: AuthContext = AdminAuth,
+    db: Session = Depends(get_db),
+) -> DeviceOut:
+    """Disable a device and revoke its access immediately (re-authentication fails)."""
+    device = _get_device(db, device_id)
+    device.status = DeviceStatus.DISABLED
+    hub = request.app.state.hub
+    if hub.is_online(device.device_id):
+        await hub.close_peer(device.device_id, code=4003, reason="device disabled by administrator")
+    if device.agent is not None:
+        await stop_all_for_agent(db, hub, device.agent, "device disabled by administrator")
+    ip, user_agent = client_meta(request)
+    audit.record(
+        db,
+        action="devices.disable",
+        actor=ctx.user,
+        resource_type="device",
+        resource_id=device.device_id,
+        ip_address=ip,
+        user_agent=user_agent,
+    )
+    db.commit()
+    db.refresh(device)
+    return DeviceOut.model_validate(device)
+
+
+@router.post("/{device_id}/enable", response_model=DeviceOut)
+async def enable_device(
+    device_id: str,
+    request: Request,
+    ctx: AuthContext = AdminAuth,
+    db: Session = Depends(get_db),
+) -> DeviceOut:
+    """Re-enable a previously disabled device."""
+    device = _get_device(db, device_id)
+    if device.status == DeviceStatus.DISABLED:
+        device.status = DeviceStatus.OFFLINE
+    ip, user_agent = client_meta(request)
+    audit.record(
+        db,
+        action="devices.enable",
+        actor=ctx.user,
+        resource_type="device",
+        resource_id=device.device_id,
+        ip_address=ip,
+        user_agent=user_agent,
+    )
+    db.commit()
+    db.refresh(device)
+    return DeviceOut.model_validate(device)
+
+
 @router.delete("/{device_id}", status_code=204)
 async def delete_device(
     device_id: str,

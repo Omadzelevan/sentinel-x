@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import time
 from typing import Any
 
@@ -42,6 +43,10 @@ class AgentRPC:
             "service.stop": self._service_stop,
             "service.restart": self._service_restart,
             "service.status": self._service_status,
+            "service.disable": self._service_disable,
+            "service.enable": self._service_enable,
+            "service.install": self._service_install,
+            "service.uninstall": self._service_uninstall,
         }
 
     @property
@@ -193,55 +198,92 @@ class AgentRPC:
             raise AgentError("invalid_params", "session_id, path and content_b64 are required")
         return await self.sessions.write_file(session_id, path, content_b64)
 
-    async def _service_start(self, params: dict) -> dict:
-        """Start the Windows Service."""
+    # ------------------------------------------------------- Windows Service
+    _SERVICE_ACTIONS = {
+        "start": "start_service",
+        "stop": "stop_service",
+        "restart": "restart_service",
+        "disable": "disable_service",
+        "enable": "enable_service",
+        "install": "install",
+        "uninstall": "uninstall",
+    }
+
+    async def _run_service_action(self, action: str, params: dict) -> dict:
         if sys.platform != "win32":
             raise AgentError("unsupported_operation", "Service control is only available on Windows")
         try:
-            from sentinel_agent.service import start_service
-            success, message = start_service()
-            if success:
-                return {"ok": True, "result": {"message": message}}
-            else:
-                raise AgentError("service_failed", message)
-        except ImportError:
-            raise AgentError("service_not_available", "Service module not available")
+            from sentinel_agent import service as service_module
+        except ImportError as exc:
+            raise AgentError("service_not_available", "Service module not available") from exc
+
+        function_name = self._SERVICE_ACTIONS[action]
+        function = getattr(service_module, function_name)
+
+        # Stopping/restarting the service from the service's own agent process
+        # would kill the process before the RPC reply is delivered. Reply first,
+        # then apply the action shortly afterwards.
+        if action in ("stop", "restart"):
+            loop = asyncio.get_running_loop()
+
+            def _later() -> None:
+                try:
+                    ok, message = function()
+                    logger.info("deferred service.%s completed: ok=%s %s", action, ok, message)
+                except Exception:
+                    logger.exception("deferred service.%s failed", action)
+
+            loop.call_later(1.0, _later)
+            return {
+                "scheduled": True,
+                "action": action,
+                "message": f"Service {action} scheduled; the agent will disconnect shortly.",
+            }
+
+        success, message = await asyncio.to_thread(function)
+        if not success:
+            raise AgentError("service_failed", str(message))
+        return {"action": action, "message": str(message)}
+
+    async def _service_start(self, params: dict) -> dict:
+        return await self._run_service_action("start", params)
 
     async def _service_stop(self, params: dict) -> dict:
-        """Stop the Windows Service."""
-        if sys.platform != "win32":
-            raise AgentError("unsupported_operation", "Service control is only available on Windows")
-        try:
-            from sentinel_agent.service import stop_service
-            success, message = stop_service()
-            if success:
-                return {"ok": True, "result": {"message": message}}
-            else:
-                raise AgentError("service_failed", message)
-        except ImportError:
-            raise AgentError("service_not_available", "Service module not available")
+        return await self._run_service_action("stop", params)
 
     async def _service_restart(self, params: dict) -> dict:
-        """Restart the Windows Service."""
+        return await self._run_service_action("restart", params)
+
+    async def _service_disable(self, params: dict) -> dict:
+        return await self._run_service_action("disable", params)
+
+    async def _service_enable(self, params: dict) -> dict:
+        return await self._run_service_action("enable", params)
+
+    async def _service_install(self, params: dict) -> dict:
         if sys.platform != "win32":
             raise AgentError("unsupported_operation", "Service control is only available on Windows")
         try:
-            from sentinel_agent.service import restart_service
-            success, message = restart_service()
-            if success:
-                return {"ok": True, "result": {"message": message}}
-            else:
-                raise AgentError("service_failed", message)
-        except ImportError:
-            raise AgentError("service_not_available", "Service module not available")
+            from sentinel_agent import service as service_module
+        except ImportError as exc:
+            raise AgentError("service_not_available", "Service module not available") from exc
+        start_type = str(params.get("start_type") or "auto")
+        success, message = await asyncio.to_thread(
+            service_module.install, None, start_type=start_type, start_now=bool(params.get("start_now", False))
+        )
+        if not success:
+            raise AgentError("service_failed", str(message))
+        return {"action": "install", "message": str(message)}
+
+    async def _service_uninstall(self, params: dict) -> dict:
+        return await self._run_service_action("uninstall", params)
 
     async def _service_status(self, params: dict) -> dict:
-        """Get the Windows Service status."""
         if sys.platform != "win32":
-            raise AgentError("unsupported_operation", "Service status is only available on Windows")
+            raise AgentError("unsupported_operation", "Service control is only available on Windows")
         try:
-            from sentinel_agent.service import get_status
-            status = get_status()
-            return {"ok": True, "result": status}
-        except ImportError:
-            raise AgentError("service_not_available", "Service module not available")
+            from sentinel_agent import service as service_module
+        except ImportError as exc:
+            raise AgentError("service_not_available", "Service module not available") from exc
+        status = await asyncio.to_thread(service_module.get_status)
+        return status

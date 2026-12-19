@@ -163,10 +163,59 @@ List/read devices with nested `agent` details. Keys are never included.
 Returns a new one-time `api_key` and immediately closes any live socket for that
 device.
 
+### `POST /api/devices/{device_id}/revoke-sessions` (admin)
+
+Closes the device's live WebSocket and stops active remote sessions for its
+agent. Returns `{ "ok": true, "device_id": "…", "disconnected": true|false }`;
+the device may reconnect with its existing key unless disabled/rotated.
+
+### `POST /api/devices/{device_id}/disable` / `enable` (admin)
+
+Disable sets `status=disabled`, closes the live socket (code 4003), stops
+remote sessions, and rejects future authentication with close code 4403.
+Enable restores `status=offline` so the device can reconnect. Both audited.
+
 ### `DELETE /api/devices/{device_id}` — 204
 
 Deletes the device, its agent binding, telemetry and (cascade) sessions; closes
 the live socket.
+
+### Windows Service control (operator+)
+
+`POST /api/agents/{agent_id}/service/{action}` where `action` is one of
+`install`, `uninstall`, `start`, `stop`, `restart`, `status`, `disable`,
+`enable`. The request is sent as an RPC over the agent's outbound WebSocket
+(timeout `SENTINEL_AGENT_RPC_TIMEOUT_SECONDS`). Response shape:
+
+```json
+{ "ok": true, "agent_id": "…", "action": "restart", "result": { "scheduled": true, "action": "restart", "message": "…" } }
+```
+
+- `status` returns `{ service_name, display_name, status, start_type }`.
+- `start`/`stop`/`restart`/`disable`/`enable`/`install`/`uninstall` are
+  audited as `agent.service.<action>` (status is not audited).
+- Stop/restart are deferred ~1 s by the agent so the RPC reply is delivered
+  before the service process exits.
+- Invalid action → `400 invalid_service_action`; offline agent → `503`;
+  agent-side failure → `502` with the agent error code.
+- No agent port is exposed; this works only over the outbound socket.
+
+### Remote device configuration and OTA
+
+- `POST /api/device/{device_id}/config` (operator+) —
+  `{ "config": { ... }, "force": false }`; validates the body, relays
+  `config.update` over the device WebSocket and returns
+  `{ "ok": true, "device_id": "…", "message": "…" }`. The device acknowledges
+  with `config.ack`. Agent keys: `telemetry_interval_seconds`,
+  `arp_interval_seconds`, `heartbeat_seconds`, `consent_mode`, `screen_fps`,
+  `screen_quality`, `screen_monitor`, `log_level`. ESP32 keys:
+  `telemetry_interval_s`, `wifi_scan_interval_s`, `ble_scan_interval_s`,
+  `ble_scan_window_s`, `ble_enabled`, `wifi_ssid`, `wifi_password`.
+- `POST /api/device/{device_id}/ota` (operator+, ESP32 devices only) —
+  `{ "url": "https://…", "sha256": "<64 hex>", "signature": "<hex>" }`.
+  Backend validates scheme/lengths and relays `ota.update`; firmware verifies
+  HTTPS, SHA-256 and signature before switching partitions. Audited as
+  `device.ota_update`.
 
 ## 4. Monitoring (agent RPC facade)
 
@@ -281,12 +330,38 @@ endpoint still returns `201` (the job exists); a `scan.failed` event is emitted.
 - `POST /api/security/events/{event_id}/ack` (operator+) — idempotent; audited;
   broadcast as `security.event.ack`.
 
+### Threat detection and defense
+
+- `GET /api/security/threat/summary` — `{ active_incidents, critical_incidents,
+  total_risk_score, devices_at_risk, recent_events_24h, timestamp }`.
+- `GET /api/security/threat/incidents/active` — summaries of correlated active
+  incidents (`incident_id`, `title`, `severity`, `risk_score`, `event_count`,
+  `detected_at`).
+- `GET /api/security/threat/incident/{incident_id}` — detail incl.
+  `correlation_key` and `defense_actions`.
+- `POST /api/security/threat/resolve/{incident_id}` (operator+) — resolves and
+  audits. `POST /api/security/threat/assign/{incident_id}/{operator_id}`
+  (operator+) assigns. `POST /api/security/threat/incident` (operator+) creates
+  an incident from a real persisted event selection.
+- `GET /api/security/threat/device/{mac_address}` — risk assessment from
+  persisted events (`risk_score`, `level`, `factors`, `recommended_actions`,
+  `confidence`, optional device info).
+- `GET /api/security/threat/device/{mac_address}/recommendations` — defense
+  recommendations derived from the device's observed event types.
+
+High/critical events and wireless indicators (`open_network`, `wep_network`,
+`channel_change`, `evil_twin_indicator`, `ble_impersonation`) are emitted into
+the event stream and correlated automatically into active incidents with
+`correlation_key = "<event_type>:<target>"`, so repeated telemetry attaches to
+the existing incident instead of duplicating it.
+
 ### Scans and network inventory
 
 - `GET /api/security/scans?limit=25`
 - `GET /api/security/scans/{scan_id}` → job + results
 - `GET /api/security/network-devices?limit=200` — hosts observed via ARP updates
 - `GET /api/security/summary` — counts by severity, unacknowledged, scans, devices
+- `POST /api/security/discovery/lan` (operator+) — triggers ARP/mDNS/SSDP/DHCP observation via the agent, persists discovered network devices and emits `network.device.discovered` events
 
 ## 7. Administration and system
 

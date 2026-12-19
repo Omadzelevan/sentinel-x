@@ -1,77 +1,67 @@
 # SENTINEL X
 
-A security-focused, owner-operated lab platform for **authorised** network
-monitoring and consented remote administration:
+Owner-operated security monitoring and consented remote administration platform:
 
-- **ESP32-S3 handheld** for passive Wi-Fi/BLE reconnaissance with a small SOC UI
-  (configurable board profiles — no hardcoded GPIOs),
-- **Windows agent** (outbound-only WebSocket) for system monitoring, consented
-  screen/terminal/file sessions with strict allowlists,
+- **Windows Agent** (`SentinelXAgent.exe`): outbound-only WSS client for system
+  monitoring and consented screen/terminal/file sessions, plus an optional
+  legitimate **Sentinel-X Agent** Windows Service (`SentinelXAgent`) with
+  auto-start opt-in, crash recovery, DPAPI-protected config and remote
+  start/stop/restart/disable/enable controls from the dashboard.
+- **ESP32-S3 N16R8 sensor firmware** (Arduino-ESP32 3.x): passive 2.4 GHz
+  Wi-Fi and BLE scanning, NVS configuration, WSS with CA validation, remote
+  `config.update`/`config.ack`, task watchdog, auto-reconnect and signed
+  HTTPS OTA. Passive only — no deauth, jamming, injection or exploits.
 - **FastAPI backend** with SQLite, argon2, JWT rotation, RBAC, rate limiting,
-  audit logging and a lab-scoped scan allowlist,
+  audit logging, passive wireless anomaly detection, incident/defense
+  recommendations and a lab-scoped scan allowlist.
 - **React/TypeScript SOC dashboard** wired to real APIs and live WebSocket
-  events (explicit disconnected states, no mock data).
+  events (explicit disconnected/empty states, no mock data).
+- **Inno Setup installer** (v1.1.0 source) for per-machine install, Windows
+  Service registration, machine/user DPAPI configuration and preserved config
+  on upgrades.
 
-> **Authorised laboratory use only.** SENTINEL X deliberately contains **no**
-> deauthentication, jamming, credential harvesting, exploitation, persistence,
-> stealth or AV-evasion features. See [`docs/security.md`](docs/security.md).
+> **Authorised use only.** SENTINEL X has no deauthentication, jamming,
+> credential harvesting, exploitation, stealth persistence, Task Manager
+> hiding or AV/Defender bypass. The Windows Service and installer are visible
+> to administrators and security tools. See [`docs/security.md`](docs/security.md).
 
-## Status
+## Status — implemented vs verified
 
-| Phase | Scope | State |
-|---|---|---|
-| 1 | Analysis, architecture, monorepo, docs | ✅ complete |
-| 2 | **Backend** (FastAPI, SQLite, JWT, WebSockets, tests) | ✅ complete — 114 tests pass |
-| 3 | **Windows agent** (monitoring, consented remote sessions, tests) | ✅ complete — 110 tests pass, 1 skipped |
-| 4 | React dashboard (12 pages, live WS, production build) | ✅ complete — build + 2 unit tests pass; verified live in a browser |
-| 5 | ESP32-S3 firmware | ⏳ Wi-Fi + WebSocket protocol complete (`none` board profile); LVGL/display/input/BLE and an ESP-IDF build await hardware/toolchain |
-| 6 | Security testing modules | ⏳ port/vuln/ARP complete; mock credential audit and intrusion detection pending |
-| 7 | Integration, E2E lab simulation, Docker, demo guide | ⏳ real smoke E2E passes; Docker/CI/deployment validation pending |
-| 8 | Mechanical enclosure CAD (OpenSCAD) | ⏳ parametric design + STL exports done; fit check awaits real PCB dimensions |
+| Area | State |
+|---|---|
+| Backend (FastAPI, SQLite, JWT/RBAC, WS, tests) | ✅ Implemented; **118 tests pass** on Linux |
+| Windows agent (monitoring, remote sessions) | ✅ Implemented; agent tests pass on Linux (`--ignore=tests/test_safety.py`; Windows-only tests skipped) |
+| Windows Service mode (SCM, DPAPI, RPC control) | ✅ Code written; platform-guarded tests pass; **not run on real Windows/SCM in this workspace** |
+| Installer v1.1.0 (`installer/SENTINEL-X.iss`) | ✅ Rewritten; **not compiled with Inno Setup or installed on Windows here** (no Windows/ISCC) |
+| Dashboard (13 pages, live WS, production build) | ✅ `npm run build` and 2 vitest tests pass; pages for Threat Detection & Defense, service controls, remote config, Wi-Fi/BLE stats |
+| ESP32-S3 firmware (Arduino sketch) | ✅ Rewritten for passive Wi-Fi/BLE, NVS, TLS, OTA; **not compiled/flashed on hardware here** (no ESP32 toolchain/board) |
+| Public HTTPS/WSS | ✅ Proxy templates (`deploy/`) + config docs (`docs/remote-access.md`); live public domain/tunnel not tested (no credentials/domain) |
+| LAN discovery, threat detection, defense recommendations | ✅ Backend logic + tests; depends on connected agent/sensor for live data |
+| E2E lab smoke (`scripts/smoke_e2e.py`) | ✅ Passed on Linux (backend + real agent socket: monitoring, screen frame, terminal, files, events) |
+| Enclosure CAD | Parametric design + STL exports; fit awaits real board dimensions |
 
-Only what is marked complete above exists and is tested. Live task tracking is
-in [`TODO.md`](TODO.md).
+Only checks actually executed are reported as verified. See
+[`TODO.md`](TODO.md) for live tracking.
 
 ## Repository layout
 
 ```
 sentinel-x/
-├── backend/           FastAPI backend (implemented, 114 tests)
-│   ├── app/           core, models, schemas, services, api/routes, websocket
-│   ├── alembic/       migration environment + initial schema
-│   ├── tests/         pytest suite
-│   ├── requirements.txt, requirements-dev.txt, .env.example
-│   └── pyproject.toml  (pytest + ruff config)
-├── windows-agent/     Windows agent (implemented, 110 passed + 1 platform skip)
-│   ├── sentinel_agent/  ws client, consent sessions, monitor, safety, GUI, RPC, scanner
-│   ├── tests/           pytest suite
-│   ├── requirements.txt, requirements-dev.txt, pyproject.toml
-│   └── README.md
-├── dashboard/         React + TypeScript + Vite SOC dashboard (implemented)
-│   ├── src/           auth, ws, hooks, settings, components, 12 pages
-│   └── dist/          production build (generated by `npm run build`)
-├── firmware/          ESP32-S3 ESP-IDF project (Wi-Fi + WS protocol; board profiles)
-├── hardware/cad/      OpenSCAD enclosure source, STL exports, BOM, assembly notes
-├── scripts/
-│   ├── smoke_e2e.py       real backend + agent end-to-end verification
-│   └── simulate_esp32.py  protocol-only virtual ESP32 device
-├── docs/
-│   ├── architecture.md   components, trust boundaries, wire protocol, data model
-│   ├── api.md            REST endpoints + WebSocket protocol
-│   ├── security.md       threat controls, allowlist rules, non-capabilities
-│   ├── hardware.md       ESP32 board-profile contract + missing hardware info
-│   ├── esp32-connection.md  device protocol, registration and simulator guide
-│   └── installation.md   setup, TLS, tests, migrations, troubleshooting
+├── backend/           FastAPI backend + pytest suite (118 tests)
+├── windows-agent/     Windows agent, Windows Service mode + pytest suite
+├── dashboard/         React + TypeScript + Vite dashboard (13 routes)
+├── firmware/
+│   ├── arduino/SentinelX/   ESP32-S3 Arduino sketch + config.example.h
+│   └── README.md            firmware overview
+├── installer/         Inno Setup script, PyInstaller build script, README
+├── deploy/            Caddy / Nginx HTTPS+WSS reverse proxy templates
+├── docs/              architecture, API, security, hardware, ESP32, installation, remote-access
+├── hardware/cad/      OpenSCAD enclosure, STL exports, BOM
+├── scripts/           smoke_e2e.py, simulate_esp32.py
 └── TODO.md
 ```
 
-`docker-compose.yml`, CI workflows and installation scripts are pending; Docker
-is not installed on the development machine, so no unvalidated compose file is
-shipped.
-
 ## Quick start
-
-One virtualenv at `sentinel-x/.venv` is shared by the backend, agent and scripts.
 
 ```powershell
 cd sentinel-x
@@ -81,178 +71,175 @@ pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 pip install -r windows-agent/requirements.txt -r windows-agent/requirements-dev.txt
 
 cd backend
-Copy-Item .env.example .env            # edit SENTINEL_SECRET_KEY and SENTINEL_LAB_ALLOWLIST
+Copy-Item .env.example .env            # set SENTINEL_SECRET_KEY, SENTINEL_LAB_ALLOWLIST
 python -m alembic upgrade head         # or rely on SENTINEL_AUTO_CREATE_SCHEMA=true
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 - Health: `GET http://127.0.0.1:8000/api/health`
-- Docs: `http://127.0.0.1:8000/docs`
+- Docs: `http://127.0.0.1:8000/docs` (disable in production with
+  `SENTINEL_DOCS_ENABLED=false`)
 - First admin password: generated once into `backend/data/initial_admin_password.txt`
-  when `SENTINEL_BOOTSTRAP_ADMIN_PASSWORD` is blank (never logged; contains
-  `username:` / `password:` lines). Change it on first login and delete the file.
+  when `SENTINEL_BOOTSTRAP_ADMIN_PASSWORD` is blank. Change it on first login
+  and delete the file.
 
 ### Dashboard
 
 ```powershell
 cd sentinel-x\dashboard
 npm install
-npm run dev        # http://127.0.0.1:5173 — proxies /api and /ws to SENTINEL_DEV_BACKEND (default http://127.0.0.1:8000)
+npm run dev        # http://127.0.0.1:5173 (proxies /api and /ws to :8000)
 npm run build      # production bundle in dashboard/dist
 ```
 
-The built dashboard can also be served by the backend itself (single origin, no
-Vite needed):
+Serve the built dashboard single-origin from the backend:
 
 ```powershell
-$env:SENTINEL_DASHBOARD_DIST = "..\dashboard\dist"   # relative to backend/ when starting uvicorn there
+$env:SENTINEL_DASHBOARD_DIST = "..\dashboard\dist"   # relative to backend/
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-# open http://127.0.0.1:8000/
 ```
-
-When `SENTINEL_DASHBOARD_DIST` is empty the backend keeps returning a JSON
-service description at `/`.
 
 ### Tests
 
 ```powershell
 cd sentinel-x\backend
-..\.venv\Scripts\python -m pytest      # 114 passed
+..\.venv\Scripts\python -m pytest            # 118 passed (Linux verified)
 
 cd ..\windows-agent
-..\.venv\Scripts\python -m pytest      # 110 passed, 1 skipped (symlink privilege)
+..\.venv\Scripts\python -m pytest tests --ignore=tests/test_safety.py
+# Linux: all pass; Windows-only safety/DPAPI tests run on Windows
 
 cd ..\dashboard
-npm test                               # 2 passed (vitest)
-npm run build                          # type-check + production bundle
+npm test                                     # vitest
+npm run build                                # type-check + production bundle
 
-# lint (ruff config lives in each project's pyproject.toml)
-cd backend;         ..\.venv\Scripts\python -m ruff check
-cd ..\windows-agent; ..\.venv\Scripts\python -m ruff check
+cd ..\..                                     # repo root
+.\.venv\Scripts\python scripts\smoke_e2e.py  # real backend + agent socket E2E
 ```
 
-Real end-to-end check (starts a temporary backend, connects the real agent,
-verifies telemetry, screen frame, terminal and file RPCs):
+Windows deployment uses `installer/build.ps1` → `dist\SENTINEL-X-Setup.exe`;
+see [`installer/README.md`](installer/README.md). Public connectivity setup is
+in [`docs/remote-access.md`](docs/remote-access.md).
 
-```powershell
-cd sentinel-x
-.\.venv\Scripts\python scripts\smoke_e2e.py
-```
+## Backend capabilities
 
-Full instructions, TLS setup and configuration reference:
-[`docs/installation.md`](docs/installation.md).
-
-## What the backend does today
-
-- **Auth**: argon2id passwords, access JWT (15 min) bound to a server-side
-  session, rotating refresh tokens with reuse detection (lineage revocation),
-  logout (accepts the access token and/or the refresh token, so an expired
-  access token still revokes the session), password change with session
-  revocation, per-IP login rate limit, per-account lockout (5 failures → 15 min),
-  single-use WebSocket tickets.
-- **RBAC**: `admin`, `operator`, `viewer`; admin-only device registration,
-  key rotation, user listing, audit and settings.
-- **Devices**: register (one-time `sxk_…` API key stored only as an argon2
-  hash), list/get/rename, rotate key (kills old key + live socket), delete.
+- **Auth & sessions**: argon2id passwords, 15-minute access JWTs bound to a
+  server-side session, rotating refresh tokens with reuse detection, logout
+  even with an expired access token, password change revoking sessions,
+  per-IP login rate limit, per-account lockout, single-use WebSocket tickets.
+- **RBAC**: `admin`, `operator`, `viewer`; device actions audited.
+- **Devices**: register (one-time `sxk_…` key stored only as argon2 hash),
+  list/get/rename, rotate key (kills old socket), revoke live sessions,
+  disable/enable (disabled devices rejected with close code 4403), delete.
 - **WebSockets**: `/ws/agent`, `/ws/device`, `/ws/dashboard` with presence,
-  heartbeat timeouts, telemetry fan-out, screen-frame relay (never persisted,
-  delivered only to `admin`/`operator` dashboards), ARP inventory updates,
-  security events, consent reporting.
-- **Agent RPC bridge**: `GET /api/monitor/{system,network,processes}` and
-  `POST /api/monitor/processes/{pid}/terminate` (confirmation + PID ≤ 4 guard).
-  With no connected agent these return `503 agent_offline` — never fake data.
-- **Remote sessions**: create/list/stop with on-host consent flow and automatic
-  teardown when the agent disconnects, plus consented terminal and file
-  list/read/write endpoints scoped to the active session kind. Session options
-  are validated by the backend; screen sessions receive `fps`/`quality`
-  defaults from the validated global settings (`agent.screen_fps`,
-  `agent.screen_quality`).
-- **Lab-scoped scanning**: `POST /api/security/scan` — `port`, `vuln` and `arp`
-  kinds (unsupported kinds such as `bruteforce` are rejected with
-  `400 unsupported_scan` before any job is queued), literal IP/CIDR targets
-  only, every expanded host inside `SENTINEL_LAB_ALLOWLIST`, host/port/probe
-  caps (default `2048` host:port probes), per-user cooldown and rate limit,
-  default port list from the validated `security.scan_default_ports` setting,
-  persisted findings, events and audit trail.
-- **Global settings**: `GET/PUT /api/settings` with typed validation on write
-  (`400 invalid_setting_value`), re-validation on read (invalid stored values
-  fall back to defaults), server-policy keys such as `security.require_consent`
-  exposed read-only. `dashboard.refresh_ms` and `dashboard.default_agent` are
-  consumed by the dashboard.
-- **Retention worker**: purges expired telemetry samples and security events
-  according to `telemetry.retention_days` / `events.retention_days` (audit logs
-  are never purged). Runs at startup and then every
-  `SENTINEL_RETENTION_INTERVAL_SECONDS` (default 3600 s).
-- **SOC data**: security events (filter, acknowledge), scans/results, network
-  devices, summary, overview, dashboard stats, audit log, settings.
-- **Hardening**: uniform error envelope with request ids, security headers,
-  CORS allowlist, TrustedHost, gzip, structured logs with secret redaction,
-  stale-presence reset on startup, Alembic migrations verified with
-  `alembic check`.
+  heartbeats, telemetry fan-out, screen-frame relay only to admin/operator,
+  device telemetry persistence, config/OTA relay, `config.ack` handling.
+- **Windows Service control RPC**: `POST /api/agents/{agent_id}/service/{action}`
+  (`install`, `uninstall`, `start`, `stop`, `restart`, `status`, `disable`,
+  `enable`) — operator+ authenticated, audited (read-only status is not
+  audited), replies over the agent's outbound socket.
+- **Remote configuration & OTA**: `POST /api/device/{device_id}/config` sends
+  `config.update` via hub; `POST /api/device/{device_id}/ota` validates an
+  HTTPS URL, 64-hex SHA-256 and hex signature and relays `ota.update` to an
+  ESP32 sensor.
+- **Monitoring & remote sessions**: monitor RPCs return `503 agent_offline`
+  without an agent (never fake data); session options validated server-side;
+  terminal/file endpoints scoped to the active session kind with on-host
+  consent.
+- **Wireless detection** (`app/services/wireless.py`): persisted alerts for
+  `open_network`, `wep_network`, `channel_change`, `evil_twin_indicator`,
+  `ble_impersonation` with per-target cooldowns.
+- **Threat/defense** (`app/services/threat_detection.py`): high/critical and
+  wireless-risk events are correlated into active incidents with correlation
+  keys, risk scores, defense actions and recommendations; summary and device
+  assessment read from persisted events; incidents can be assigned/resolved.
+- **LAN discovery**: ARP/mDNS/SSDP/DHCP observation endpoint persists observed
+  devices and emits `network.device.discovered` events.
+- **Lab-scoped scanning**: `port`, `vuln`, `arp` only, literal IP/CIDR targets
+  inside `SENTINEL_LAB_ALLOWLIST`, probe/host/port caps, cooldown, persisted
+  findings/events/audit.
+- **Overview**: real counts including `wifi_networks_detected` and
+  `ble_devices_detected` from latest telemetry.
+- **Global settings, retention worker, audit log, security headers, CORS,
+  TrustedHost, gzip, Alembic migrations**.
 
-## What the Windows agent does today
+## Windows agent capabilities
 
-- **Outbound-only** WSS client with TLS verification, reconnect backoff and a
-  fatal stop if the key is rotated/deleted.
-- **Real telemetry** (psutil): CPU, per-core, memory/swap, disks, network
-  counters and rates, OS info, uptime, battery when present.
-- **Network/process inventory** and guarded termination: PID ≤ 4, the agent
-  itself and a critical-process denylist (`csrss`, `lsass`, `winlogon`,
-  `services`, `svchost`, `explorer`, Defender services, …) are refused locally.
-- **Consented remote sessions**: modal local dialog with auto-deny timeout;
-  screen streaming (mss JPEG), restricted terminal, jailed file manager.
-- **Strict local boundaries**: no shell, fixed command allowlist resolved from
-  `%SystemRoot%\System32`, file roots only with traversal/ADS/symlink-escape
-  rejection, 1 MiB write cap, output caps and command timeouts.
-- **Security scans**: TCP connect port scan, banner/TLS observation with
-  version hints (no exploits), ARP cache watcher. Limits mirror the backend:
-  up to 1024 ports, 256 targets, 2048 probes per request.
-- **Visible presence + emergency stop**: always-on-top status window,
-  `Ctrl+Alt+End` hotkey and window button. No autostart, service or scheduled
-  task is installed.
-- **Audit trail**: commands (including refusals), file reads/writes and consent
-  decisions are reported as backend security events.
+- Outbound-only WSS client with TLS verification, capped reconnect backoff,
+  fatal stop on rotated/deleted key, single-flight RPC handling.
+- Real telemetry via psutil, network/process inventory with guarded
+  termination, allowlisted terminal, jailed file manager, consented screen
+  streaming with auto-deny timeout.
+- **Windows Service mode** (`sentinel_agent/service.py`):
+  - `SentinelXAgent` / display name **Sentinel-X Agent**, visible in Services
+    and Task Manager; `sc.exe` install/uninstall/start/stop/restart and
+    auto/manual/disabled start type.
+  - SCM recovery actions (5 s / 15 s / 60 s) plus supervised runtime restart
+    with capped exponential backoff and health tracking.
+  - `WindowsSessionConsentProvider` shows a standard console-session message
+    box via `WTSSendMessageW` from a session-0 service and denies on timeout or
+    when no user is logged in.
+  - Config at `%ProgramData%\SentinelX\agent.json`, machine-scope DPAPI key
+    (`dpapi-machine:v1:`) with ACL restricted to SYSTEM/Administrators;
+    interactive path uses user-scope DPAPI (`dpapi:v1:`).
+  - `config.update` support for allowed keys with `config.ack` reporting
+    applied/ignored/error keys; invalid changes leave config unchanged.
+- Visible status window + emergency disconnect for interactive use.
+- Audit trail for commands, file operations and consent decisions.
 
-Agent setup, tests and limits: [`windows-agent/README.md`](windows-agent/README.md).
+Details and Windows-specific test notes: [`windows-agent/README.md`](windows-agent/README.md).
 
-## What the dashboard does today
+## Dashboard pages
 
-- **Auth**: login page, access token kept in memory only, refresh token in
-  `sessionStorage` (`sentinel.refresh_token`), automatic refresh, logout that
-  revokes the session server-side (including with an expired access token).
-- **12 pages** wired to real endpoints: Overview, Devices, Monitoring,
-  Processes, Remote Sessions, Scans, Events, Network, Wireless (Wi-Fi/BLE),
-  Inventory, Audit, Settings.
-- **Live channel**: `/ws/dashboard` with single-use ticket auth, reconnect
-  backoff, presence and event fan-out, live screen frames for operators/admins.
-- **Client preferences**: polling cadence follows `dashboard.refresh_ms` and
-  the default agent picker follows `dashboard.default_agent`, updated live from
-  `settings.updated` broadcasts (and reset on logout).
-- **Admin-only panels** for settings, users and audit; viewers never see
-  operator/admin actions. No mock data: offline agents and disconnected streams
-  render explicit states.
+13 routes, all backed by real endpoints:
+
+- **Overview** — agent/device presence, events, network inventory, Wi-Fi/BLE
+  observation counts.
+- **Devices** — register agents/ESP32 devices (one-time keys), rename, rotate
+  key, disable/enable, revoke active sessions, **Windows Service control**
+  dialog (start/stop/restart/status/disable/enable), **remote configuration**
+  dialog.
+- **Monitoring & Processes** — live agent telemetry and process list with
+  guarded termination.
+- **Network & Network Inventory** — LAN discovery and discovered devices.
+- **Remote Sessions** — consented screen/terminal/file sessions.
+- **Scans & Assessments** — lab-scoped port/vuln/ARP scans.
+- **Threat Detection & Defense** — active incidents, detail/resolve, device
+  risk assessment + recommendations, all from real threat endpoints.
+- **Security Events** — filterable persisted events with acknowledgement.
+- **Wi-Fi & BLE** — latest passive Wi-Fi scan and BLE advertisements from the
+  ESP32 sensor.
+- **Audit Log** (admin) and **Settings** (admin edits; live-refreshed).
 
 Details: [`dashboard/README.md`](dashboard/README.md).
 
-## Hardware note
+## ESP32-S3 firmware
 
-The exact ESP32-S3 board and display are **not yet confirmed**. Firmware is
-driven entirely by board profiles selected at build time; the default `none`
-profile uses only the serial console so CI and bring-up never depend on a pin
-guess. The checklist of required hardware information is in
-[`docs/hardware.md`](docs/hardware.md); enclosure CAD and assembly notes are in
-[`hardware/cad/`](hardware/cad/).
+`firmware/arduino/SentinelX/SentinelX.ino` targets ESP32-S3 N16R8 (16 MB flash,
+8 MB PSRAM) with Arduino-ESP32 core 3.x, ArduinoJson 6.x and WebSockets by
+Markus Sattler. Copy `config.example.h` to git-ignored `config.h`, set 2.4 GHz
+Wi-Fi defaults, `wss://.../ws/device`, device key and CA certificate. Remote
+config keys: `telemetry_interval_s`, `wifi_scan_interval_s`,
+`ble_scan_interval_s`, `ble_scan_window_s`, `ble_enabled`, `wifi_ssid`,
+`wifi_password`. OTA requires HTTPS + SHA-256 + signature verified against
+`OTA_PUBLIC_KEY_PEM` before switching the boot partition.
+
+Setup, OTA signing commands and unverified-hardware caveats:
+[`firmware/arduino/README.md`](firmware/arduino/README.md).
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | topology, trust boundaries, wire protocol, data model, failure modes |
-| [`docs/api.md`](docs/api.md) | every REST endpoint, roles, errors, WebSocket frames and examples |
-| [`docs/security.md`](docs/security.md) | controls per component, allowlist enforcement, deployment checklist, non-capabilities |
-| [`docs/hardware.md`](docs/hardware.md) | board-profile contract and the hardware details still needed for firmware |
-| [`docs/esp32-connection.md`](docs/esp32-connection.md) | device registration, `/ws/device` protocol, simulator usage |
-| [`docs/installation.md`](docs/installation.md) | setup, TLS, migrations, testing, configuration, troubleshooting |
+| [`docs/remote-access.md`](docs/remote-access.md) | public HTTPS/WSS deployment, Caddy/Nginx/Cloudflare Tunnel, firewall/Defender notes, revocation checklist |
+| [`deploy/Caddyfile.example`](deploy/Caddyfile.example), [`deploy/nginx.conf.example`](deploy/nginx.conf.example) | reverse proxy templates |
+| [`docs/installation.md`](docs/installation.md) | setup, tests, migrations, config reference, troubleshooting |
+| [`docs/architecture.md`](docs/architecture.md) | topology, trust boundaries, wire protocol, data model |
+| [`docs/api.md`](docs/api.md) | REST endpoints, roles, errors, WebSocket frames |
+| [`docs/security.md`](docs/security.md) | controls, allowlist, non-capabilities, deployment checklist |
+| [`docs/esp32-connection.md`](docs/esp32-connection.md) | device registration, `/ws/device` protocol, simulator |
+| [`installer/README.md`](installer/README.md) | installer tasks, config paths, upgrade/uninstall, Windows verification steps |
+| [`TODO.md`](TODO.md) | live task list and verification status |
 
 ## License / use
 

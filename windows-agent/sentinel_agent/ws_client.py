@@ -46,6 +46,8 @@ CAPABILITIES = [
     "screen",
     "scan.port",
     "scan.vuln",
+    "config.update",
+    "service.control",
     "session.consent",
     "system.stats",
     "telemetry",
@@ -352,9 +354,9 @@ class AgentRuntime:
             task.add_done_callback(self._rpc_tasks.discard)
             return
         if msg_type == "config.update":
-            # Handle remote configuration update
-            config = data.get("data", {}).get("config", {})
-            force = data.get("data", {}).get("force", False)
+            # Backend envelope: {"config": {...}, "force": bool}
+            config = data.get("config", {})
+            force = bool(data.get("force", False))
             await self._handle_config_update(config, force)
             return
         logger.debug("ignoring unknown frame type %r", msg_type)
@@ -368,20 +370,45 @@ class AgentRuntime:
         - screen_fps, screen_quality
         - scan-related settings
         """
-        logger.info("Received config update: %s (force=%s)", config, force)
-        # Apply configuration changes
-        if "telemetry_interval_seconds" in config:
-            self.config.telemetry_interval_seconds = config["telemetry_interval_seconds"]
-        if "consent_mode" in config:
-            self.config.consent_mode = config["consent_mode"]
-        if "screen_fps" in config:
-            self.config.screen_fps = config["screen_fps"]
-        if "screen_quality" in config:
-            self.config.screen_quality = config["screen_quality"]
+        if not isinstance(config, dict):
+            config = {}
+        allowed = {
+            "telemetry_interval_seconds",
+            "arp_interval_seconds",
+            "heartbeat_seconds",
+            "consent_mode",
+            "screen_fps",
+            "screen_quality",
+            "screen_monitor",
+            "log_level",
+        }
+        updates = {k: v for k, v in config.items() if k in allowed}
+        ignored = sorted(str(k) for k in config if k not in allowed)
+        applied = False
+        error: str | None = None
+        try:
+            if updates:
+                new_config = self.config.with_updates(**updates)
+                self.config = new_config
+                self.telemetry_interval = new_config.telemetry_interval_seconds
+                self.arp_interval = new_config.arp_interval_seconds
+                applied = bool(updates)
+        except Exception as exc:  # validation failure must not break the connection
+            error = str(exc)
+            logger.warning("rejected remote config update: %s", exc)
         # Acknowledge the update back to the backend
-        if self._ws is not None:
+        if self._ws is not None and self._connected:
             try:
-                await self.send("config.ack", {"config": config, "applied": True})
+                payload: dict[str, Any] = {
+                    "config": config,
+                    "applied": applied and error is None,
+                    "applied_keys": sorted(updates),
+                }
+                if ignored:
+                    payload["ignored_keys"] = ignored
+                if error:
+                    payload["error"] = error
+                await self.send("config.ack", payload)
             except AgentError:
                 pass
 

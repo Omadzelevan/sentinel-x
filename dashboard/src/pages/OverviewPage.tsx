@@ -119,9 +119,23 @@ export function OverviewPage() {
         <StatCard
           label="Network inventory"
           value={data.network_devices}
-          hint="Hosts observed via ARP"
+          hint="Hosts observed via LAN discovery / ARP"
           icon={<Router className="h-4 w-4" />}
           tone="cyan"
+        />
+        <StatCard
+          label="Wi-Fi networks observed"
+          value={data.wifi_networks_detected ?? 0}
+          hint="Latest passive ESP32 scan"
+          icon={<Wifi className="h-4 w-4" />}
+          tone="sky"
+        />
+        <StatCard
+          label="BLE advertisements observed"
+          value={data.ble_devices_detected ?? 0}
+          hint="Latest passive ESP32 scan"
+          icon={<Activity className="h-4 w-4" />}
+          tone="violet"
         />
         <StatCard
           label="SOC dashboards"

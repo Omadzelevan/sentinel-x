@@ -1,11 +1,12 @@
 # SENTINEL X — Installation (backend + Windows agent)
 
 This guide covers the FastAPI backend with SQLite, JWT/RBAC, audit logging and
-WebSocket endpoints, the Windows agent with monitoring and consented remote
-sessions, and the React dashboard. The ESP32-S3 firmware currently implements
-the Wi-Fi + WebSocket protocol with the serial-only `none` board profile; its
-display/input/BLE modules and an ESP-IDF build are tracked in `TODO.md` and
-`docs/esp32-connection.md`.
+WebSocket endpoints, the Windows agent (interactive or Windows Service) with
+monitoring and consented remote sessions, the React dashboard, and the
+ESP32-S3 Arduino firmware for passive Wi-Fi/BLE monitoring. Public HTTPS/WSS
+deployment is covered in [`docs/remote-access.md`](remote-access.md). The
+firmware has not yet been compiled/flashed on real hardware in this workspace;
+see [`firmware/arduino/README.md`](../firmware/arduino/README.md).
 
 ## 1. Prerequisites
 
@@ -30,8 +31,9 @@ not need Python. Building the installer requires Python 3.12+ and Inno Setup.
 sentinel-x/
 ├── backend/            FastAPI app, tests, Alembic migrations
 ├── docs/               architecture, hardware, security, API, installation, esp32-connection
-├── firmware/           ESP32-S3 ESP-IDF project (Wi-Fi + WS protocol; board profiles)
-├── windows-agent/      Windows monitoring agent     (implemented)
+├── firmware/           ESP32-S3 firmware (Arduino sketch in arduino/SentinelX; legacy ESP-IDF notes)
+├── deploy/             Caddy / Nginx HTTPS-WSS reverse proxy templates
+├── windows-agent/      Windows monitoring agent + Windows Service (implemented)
 ├── installer/          PyInstaller + Inno Setup Windows installer
 ├── dashboard/          React SOC dashboard          (implemented; `npm run build`)
 ├── hardware/cad/       OpenSCAD enclosure, STL exports, BOM, assembly notes
@@ -141,7 +143,7 @@ cd sentinel-x/backend
 python -m pytest
 ```
 
-Expected: `114 passed`. The suite covers auth (rotation, reuse detection,
+Expected: `118 passed`. The suite covers auth (rotation, reuse detection,
 lockout, logout with an expired/missing access token), RBAC, device
 registration/rotation, the lab allowlist and port parsing, WebSocket
 agent/device/dashboard flows (incl. screen frames not reaching viewers), RPC
@@ -149,7 +151,9 @@ round-trips and timeouts, remote sessions incl. consent, option validation and
 the terminal/file operation endpoints, scans (unsupported kinds rejected up
 front, probe budget, configured default ports), settings validation/fallbacks,
 retention purging, serving a built dashboard with SPA fallback, event
-acknowledgement, rate limiting, security headers, CORS and TrustedHost.
+acknowledgement, rate limiting, security headers, CORS and TrustedHost, plus
+passive Wi-Fi/BLE anomaly detection, incident correlation, signed OTA manifest
+relay, agent service RPC control and device revoke/disable/enable.
 
 Windows agent:
 
@@ -158,8 +162,11 @@ cd sentinel-x/windows-agent
 ..\.venv\Scripts\python -m pytest
 ```
 
-Expected: `110 passed, 1 skipped` (the skip is the symlink-escape test when the
-account lacks `SeCreateSymbolicLinkPrivilege`).
+Expected: **all passing** on Linux with `--ignore=tests/test_safety.py` (the
+ignored module tests Windows-only filesystem/jail behaviour; one symlink test
+also skips when the account lacks symlink privileges). This includes service
+RPC, config.update handling, machine key-scope config serialization and
+service helper guards.
 
 Dashboard:
 
@@ -237,6 +244,7 @@ All variables are read from the environment or `backend/.env` and are
 | `SENTINEL_RETENTION_ENABLED` | `true` | run the retention worker |
 | `SENTINEL_RETENTION_INTERVAL_SECONDS` | `3600` | retention pass interval (min 30 s) |
 | `SENTINEL_DASHBOARD_DIST` | empty | path to a built dashboard (`dashboard/dist`) to serve at `/` with SPA fallback |
+| `SENTINEL_TRUST_PROXY_HEADERS` | `false` | honour `X-Forwarded-For` for audit/rate limits; enable only behind a trusted proxy that overwrites it |
 | `SENTINEL_AGENT_RPC_TIMEOUT_SECONDS` | `5` | agent RPC timeout |
 | `SENTINEL_AGENT_TERMINAL_TIMEOUT_SECONDS` | `20` | terminal / file operation timeout |
 | `SENTINEL_WS_HEARTBEAT_SECONDS` | `20` | liveness interval |
@@ -245,8 +253,16 @@ All variables are read from the environment or `backend/.env` and are
 
 ## 7. Windows agent setup
 
-The agent is installed manually and runs in the foreground of the logged-in
-user. It creates **no** service, scheduled task, run key or startup entry.
+End users should use `SENTINEL-X-Setup.exe` (see
+[`installer/README.md`](../installer/README.md)). It installs the agent and,
+with explicit task selection, registers the visible **Sentinel-X Agent**
+Windows Service (`SentinelXAgent`), with auto-start as an opt-in checkbox,
+machine-scope DPAPI config in `%ProgramData%\SentinelX\agent.json`, crash
+recovery and uninstall support. The manual workflow below is for development.
+
+The interactive agent runs in the foreground of the logged-in user and creates
+no persistence unless the Windows Service is explicitly registered (via the
+installer, `sentinel_agent service install`, or the dashboard service control).
 
 1. Install its dependencies into the venv:
    `pip install -r windows-agent/requirements.txt` (runtime: psutil, websockets,
@@ -269,7 +285,11 @@ user. It creates **no** service, scheduled task, run key or startup entry.
    remote sessions because there is no dialog).
 4. Validate locally without connecting:
    `..\.venv\Scripts\python -m sentinel_agent check`
-5. Run it: `..\.venv\Scripts\python -m sentinel_agent run`.
+5. Run it interactively: `..\.venv\Scripts\python -m sentinel_agent run`.
+   For the Windows Service, prepare a machine-scope config with
+   `init ... --key-scope machine --config "$env:ProgramData\SentinelX\agent.json"`
+   (or copy and run `protect-config --machine`), then as Administrator:
+   `SentinelXAgent.exe service install --start-type auto` or use the installer.
    An always-on-top status window shows connection/session state and has an
    **Emergency Disconnect** button; the global hotkey `Ctrl+Alt+End` does the
    same. Remote sessions pop a consent dialog that denies after 60 s.
@@ -307,10 +327,16 @@ admin). The dashboard's polling cadence and preferred agent follow the
 
 ## 9. ESP32-S3 firmware and simulator
 
-The firmware is an ESP-IDF project in `firmware/` implementing Wi-Fi station
-connection, passive scan and the device WebSocket protocol (`hello`, telemetry,
-`ping`/`pong`) with the serial-only `none` board profile. Display/input/BLE
-modules, the LVGL UI and an ESP-IDF build are still open (see `TODO.md`).
+The production-target firmware is the Arduino sketch in
+`firmware/arduino/SentinelX/` for **ESP32-S3 N16R8** (16 MB flash, 8 MB PSRAM)
+using Arduino-ESP32 core 3.x. It performs non-blocking passive Wi-Fi and BLE
+scanning, persists config in NVS, connects outbound over WSS with CA
+verification, supports remote `config.update` with `config.ack`, reports
+capabilities/sensor status in `hello`, runs a task watchdog, and supports
+signed OTA (`ota.update` relayed by `POST /api/device/{id}/ota` after HTTPS +
+SHA-256 + signature verification). Setup, libraries, signing commands and
+unverified-on-hardware status are documented in
+[`firmware/arduino/README.md`](../firmware/arduino/README.md).
 
 Protocol-only virtual device (no hardware needed):
 
@@ -340,7 +366,7 @@ message shapes and simulator options.
 
 ## 11. Production notes
 
-- Run behind a TLS-terminating reverse proxy (Caddy/nginx) or with uvicorn TLS.
+- Run behind a TLS-terminating reverse proxy (Caddy/nginx) or with uvicorn TLS; see [`docs/remote-access.md`](remote-access.md) and `deploy/` templates.
 - Use a dedicated service account; restrict `backend/data/` permissions.
 - Set `SENTINEL_ALLOWED_HOSTS`, `SENTINEL_CORS_ORIGINS`,
   `SENTINEL_DOCS_ENABLED=false`, and a real `SENTINEL_SECRET_KEY`.

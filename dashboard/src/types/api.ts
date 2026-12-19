@@ -292,6 +292,8 @@ export interface Overview {
   unacknowledged_events: number;
   events_last_24h: number;
   network_devices: number;
+  wifi_networks_detected: number;
+  ble_devices_detected: number;
   dashboards_connected: number;
   recent_events: SecurityEvent[];
   latest_scan: ScanJob | null;
@@ -435,4 +437,70 @@ export interface TerminalResult {
   truncated: boolean;
   timed_out: boolean;
   duration_ms: number;
+}
+
+
+export interface ThreatSummary {
+  active_incidents: number;
+  critical_incidents: number;
+  total_risk_score: number;
+  devices_at_risk: number;
+  recent_events_24h: number;
+  timestamp: string;
+}
+
+export interface ThreatIncidentSummary {
+  incident_id: string;
+  title: string;
+  severity: string;
+  risk_score: number;
+  event_count: number;
+  detected_at: string;
+}
+
+export interface DefenseAction {
+  action: string;
+  priority?: string;
+  category?: string;
+  estimated_effort?: string;
+}
+
+export interface ThreatIncidentDetail extends ThreatIncidentSummary {
+  resolved_at: string | null;
+  assigned_to: string | null;
+  correlation_key?: string;
+  defense_actions: DefenseAction[];
+}
+
+export interface DefenseRecommendation {
+  action: string;
+  priority: string;
+  category: string;
+  estimated_effort: string;
+  event_type?: string;
+}
+
+export interface DeviceThreatAssessment {
+  mac_address?: string;
+  risk_score: number;
+  level: string;
+  factors: string[];
+  recommended_actions: string[];
+  confidence: number;
+  threat_level?: string;
+}
+
+export interface ServiceStatus {
+  service_name?: string;
+  display_name?: string;
+  status?: string;
+  start_type?: string;
+  [key: string]: unknown;
+}
+
+export interface ServiceActionResult {
+  ok: boolean;
+  agent_id: string;
+  action: string;
+  result: Record<string, unknown>;
 }

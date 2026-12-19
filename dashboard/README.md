@@ -33,7 +33,7 @@ dashboard/
 ├── tsconfig*.json, tailwind.config.js, postcss.config.js
 └── src/
     ├── main.tsx, App.tsx      router (single BrowserRouter), providers
-    ├── pages/                 12 SOC sections + LoginPage
+    ├── pages/                 13 SOC sections + LoginPage
     ├── components/            Layout, AgentPicker, shared UI primitives
     ├── hooks/                 useResource (polling), useAgents, useLiveReload
     ├── auth/                  AuthContext, RequireAuth
@@ -43,8 +43,20 @@ dashboard/
     └── types/                 API response types
 ```
 
-Pages: Overview, Devices, Monitoring, Processes, Remote Sessions, Scans,
-Events, Network, Wireless (Wi-Fi/BLE), Inventory, Audit, Settings.
+Pages: Overview, Devices, Monitoring, Processes, Network, Remote Sessions,
+Scans & Assessments, Threat Detection & Defense, Security Events, Network
+Inventory, Wi-Fi & BLE, Audit Log, Settings.
+
+- **Devices** includes Windows Service controls (status/start/stop/restart/
+  disable/enable via `/api/agents/{id}/service/{action}`) and a remote
+  configuration dialog (`POST /api/device/{id}/config`), plus device
+  enable/disable and revoke-sessions actions for admins.
+- **Threat Detection & Defense** renders only real data from
+  `/api/security/threat/summary`, `/incidents/active`, `/incident/{id}`,
+  `/device/{mac}` and `/device/{mac}/recommendations`; empty queues show an
+  explicit no-incident state.
+- **Overview** shows passive Wi-Fi/BLE observation counts from the overview
+  API alongside agent/device/event/network stats.
 
 ## Behaviour and rules verified
 

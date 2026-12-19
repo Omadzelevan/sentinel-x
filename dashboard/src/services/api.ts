@@ -16,7 +16,13 @@ import type {
   SecurityEvent,
   SecurityEventPage,
   SecuritySummary,
+  ServiceActionResult,
   SettingsResponse,
+  ThreatIncidentDetail,
+  ThreatIncidentSummary,
+  ThreatSummary,
+  DeviceThreatAssessment,
+  DefenseRecommendation,
   SystemStats,
   TelemetryPoint,
   TokenPair,
@@ -268,6 +274,30 @@ export const api = {
       }),
     remove: (device_id: string) =>
       request<void>(`/api/devices/${encodeURIComponent(device_id)}`, { method: "DELETE" }),
+    disable: (device_id: string) =>
+      request<Device>(`/api/devices/${encodeURIComponent(device_id)}/disable`, { method: "POST" }),
+    enable: (device_id: string) =>
+      request<Device>(`/api/devices/${encodeURIComponent(device_id)}/enable`, { method: "POST" }),
+    revokeSessions: (device_id: string) =>
+      request<{ ok: boolean; device_id: string; disconnected: boolean }>(
+        `/api/devices/${encodeURIComponent(device_id)}/revoke-sessions`,
+        { method: "POST" },
+      ),
+    serviceAction: (agentId: string, action: string) =>
+      request<ServiceActionResult>(
+        `/api/agents/${encodeURIComponent(agentId)}/service/${encodeURIComponent(action)}`,
+        { method: "POST" },
+      ),
+    updateConfig: (deviceId: string, config: Record<string, unknown>, force = false) =>
+      request<{ ok: boolean; message: string; device_id: string }>(
+        `/api/device/${encodeURIComponent(deviceId)}/config`,
+        { method: "POST", body: { config, force } },
+      ),
+    ota: (deviceId: string, payload: { url: string; sha256: string; signature: string }) =>
+      request<{ ok: boolean; message: string; device_id: string }>(
+        `/api/device/${encodeURIComponent(deviceId)}/ota`,
+        { method: "POST", body: payload },
+      ),
   },
   monitor: {
     system: (agentId: string) =>
@@ -349,9 +379,23 @@ export const api = {
     networkDevices: (limit = 200) =>
       request<NetworkDevice[]>(`/api/security/network-devices${buildQuery({ limit })}`),
     summary: () => request<SecuritySummary>("/api/security/summary"),
-    threatSummary: () => request("/api/security/threat/summary"),
+    threatSummary: () => request<ThreatSummary>("/api/security/threat/summary"),
     threatDevice: (macAddress: string) =>
-      request(`/api/security/threat/device/${macAddress}`),
+      request<DeviceThreatAssessment>(`/api/security/threat/device/${encodeURIComponent(macAddress)}`),
+    threatRecommendations: (macAddress: string) =>
+      request<DefenseRecommendation[]>(
+        `/api/security/threat/device/${encodeURIComponent(macAddress)}/recommendations`,
+      ),
+    activeIncidents: () => request<ThreatIncidentSummary[]>("/api/security/threat/incidents/active"),
+    incidentDetail: (incidentId: string) =>
+      request<ThreatIncidentDetail>(`/api/security/threat/incident/${encodeURIComponent(incidentId)}`),
+    resolveIncident: (incidentId: string) =>
+      request<{ incident_id: string; status: string; resolved_at: string }>(
+        `/api/security/threat/resolve/${encodeURIComponent(incidentId)}`,
+        { method: "POST" },
+      ),
+    discoverLan: () =>
+      request<Record<string, unknown>[]>("/api/security/discovery/lan", { method: "POST" }),
   },
   admin: {
     audit: (filters: { action?: string; actor_id?: number | null; limit?: number; offset?: number }) =>

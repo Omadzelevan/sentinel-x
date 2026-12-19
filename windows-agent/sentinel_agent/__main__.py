@@ -67,6 +67,12 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--consent-mode", choices=("prompt", "deny"), default="prompt")
     init.add_argument("--no-gui", action="store_true", help="do not open the visible status window")
     init.add_argument("--force", action="store_true", help="overwrite an existing config")
+    init.add_argument(
+        "--key-scope",
+        choices=("user", "machine"),
+        default="user",
+        help="DPAPI scope: 'user' for interactive runs, 'machine' for a Windows Service",
+    )
 
     run = sub.add_parser("run", help="run the agent (default)")
     run.add_argument("--config", type=Path, default=default_config_path())
@@ -77,11 +83,17 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="validate config and collect one local sample")
     check.add_argument("--config", type=Path, default=default_config_path())
 
-    protect = sub.add_parser("protect-config", help="migrate the config key to current-user Windows DPAPI")
+    protect = sub.add_parser("protect-config", help="migrate the config key to Windows DPAPI")
     protect.add_argument("--config", type=Path, default=default_config_path())
+    protect.add_argument(
+        "--machine",
+        action="store_true",
+        help="use machine-scope DPAPI (required for the Windows Service / SYSTEM)",
+    )
 
-    # Service command - runs the agent as a Windows Service
+    # Service command - runs the agent as a Windows Service (launched by the SCM)
     service = sub.add_parser("service", help="run the agent as a Windows Service (background, auto-reconnect)")
+    service.add_argument("--config", type=Path, default=None, help="service config path (default: ProgramData)")
     return parser
 
 
@@ -127,6 +139,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "allow_insecure_ws": bool(args.allow_insecure_ws),
         "consent_mode": args.consent_mode,
         "gui": not args.no_gui,
+        "key_scope": args.key_scope,
     }
     try:
         config = AgentConfig.from_dict(raw)
@@ -182,64 +195,47 @@ def cmd_protect_config(args: argparse.Namespace) -> int:
         return 1
     try:
         config = AgentConfig.from_file(args.config)
+        if getattr(args, "machine", False):
+            config = config.with_updates(key_scope="machine")
+        elif config.key_scope == "machine":
+            # keep the requested machine scope unless explicitly overridden
+            config = config.with_updates(key_scope="machine")
+        else:
+            config = config.with_updates(key_scope="user")
         config.save(args.config)
         stored = json.loads(args.config.read_text(encoding="utf-8"))
-        from sentinel_agent.secure_store import DPAPI_PREFIX
+        from sentinel_agent.secure_store import DPAPI_MACHINE_PREFIX, DPAPI_PREFIX
 
-        if not str(stored.get("api_key", "")).startswith(DPAPI_PREFIX):
+        expected = DPAPI_MACHINE_PREFIX if config.key_scope == "machine" else DPAPI_PREFIX
+        if not str(stored.get("api_key", "")).startswith(expected):
             raise ConfigError("key was not written in DPAPI format")
     except (AgentError, OSError, json.JSONDecodeError) as exc:
         message = exc.message if isinstance(exc, AgentError) else str(exc)
         print(f"Could not protect Agent config: {message}", file=sys.stderr)
         return 1
-    print(f"Protected Agent configuration for the current Windows user: {args.config}")
+    scope = "local machine (Windows Service)" if config.key_scope == "machine" else "current Windows user"
+    print(f"Protected Agent configuration for the {scope}: {args.config}")
     return 0
 
 
 def cmd_service(args: argparse.Namespace) -> int:
-    """Run the agent as a Windows Service.
+    """Run as a Windows Service (launched by the Service Control Manager).
 
-    This mode runs the agent as a background Windows service with:
-    - Automatic reconnection if the connection is interrupted
-    - Health monitoring and controlled recovery after crashes
-    - No GUI visible (fully headless)
-    - Proper integration with Windows Service Manager
-    - Can be started/stopped/restarted via the Service manager or dashboard
+    The service wrapper supervises ``AgentRuntime``: automatic WSS reconnect,
+    automatic recovery after runtime crashes, and on-host consent prompts shown
+    to the active console user through a standard Windows message box.
     """
     if sys.platform != "win32":
         print("Windows Service mode is only available on Windows.", file=sys.stderr)
         return 1
-
+    configure_logging("INFO")
     try:
-        from sentinel_agent.service import SentinelXService
-
-        if args.service:
-            # Run in service mode - the Service framework will handle the lifecycle
-            # Initialize logging
-            import logging
-            logging.basicConfig(level=logging.INFO, format="%(name)s - %(level)s - %(message)s")
-            logger = logging.getLogger("sentinel.service")
-
-            # Run the service using the Windows Service framework
-            # This call will not return until the service is stopped
-            servicemanager.Initialize()
-            servicemanager.PrepareToSingleInstance(SentinelXService)
-            servicemanager.StartServiceConsole()
-        else:
-            print("Service mode requested but no action specified.", file=sys.stderr)
-            return 1
-
-    except ImportError as e:
-        print(f"Service module not available: {e}", file=sys.stderr)
-        print("Ensure the service module is in the Python path.", file=sys.stderr)
+        from sentinel_agent.service import run_service_dispatcher, set_service_runtime_context
+    except ImportError as exc:  # pragma: no cover - Windows only
+        print(f"Service module not available: {exc}", file=sys.stderr)
         return 1
-    except Exception as e:
-        print(f"Unexpected error running service: {e}", file=sys.stderr)
-        import traceback
-        traceback.print_exc(file=sys.stderr)
-        return 1
-
-    return 0
+    set_service_runtime_context(getattr(args, "config", None))
+    return run_service_dispatcher()
 
 
 def _console_status(status: dict) -> None:
@@ -352,10 +348,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_protect_config(args)
     if args.command == "service":
         return cmd_service(args)
-    if args.command in (None, "run"):
-        if args.command is None:
-            # Default to `run` with its defaults.
-            args = parser.parse_args(["run", *(argv or [])])
+    if args.command == "run":
+        if getattr(args, "service", False):
+            return cmd_service(args)
+        return cmd_run(args)
+    if args.command is None:
+        # Default to `run` with its defaults.
+        args = parser.parse_args(["run", *(argv or [])])
         return cmd_run(args)
     parser.error(f"unknown command {args.command}")
     return 2

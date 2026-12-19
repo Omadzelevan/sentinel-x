@@ -17,6 +17,7 @@ import { InventoryPage } from "./pages/InventoryPage";
 import { WirelessPage } from "./pages/WirelessPage";
 import { AuditPage } from "./pages/AuditPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SecurityMonitoringPage } from "./pages/SecurityMonitoringPage";
 
 export function App() {
   return (
@@ -43,6 +44,7 @@ export function App() {
             <Route path="/remote" element={<RemoteSessionsPage />} />
             <Route path="/scans" element={<ScansPage />} />
             <Route path="/events" element={<EventsPage />} />
+            <Route path="/threats" element={<SecurityMonitoringPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/wireless" element={<WirelessPage />} />
             <Route path="/audit" element={<AuditPage />} />

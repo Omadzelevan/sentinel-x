@@ -23,7 +23,7 @@ of an authorised lab workstation. Implemented and tested in Phase 3.
 | Visible presence | Always-on-top status window (connection, sessions, file roots) with an Emergency Disconnect button; closing it asks for confirmation. |
 | Emergency stop | `Ctrl+Alt+End` global hotkey and the window button close the socket immediately and stop all sessions. |
 | Configuration | One JSON file with the API key; ACL-restricted to the current user, SYSTEM and Administrators (`icacls /inheritance:r`). No secret is logged. |
-| Installation | Manual, explicit; `init` writes the config and **no autostart, service or scheduled task is created**. |
+| Installation | Manual/interactive via `init`, or explicit Windows Service via the installer / `service install` / dashboard RPC. Auto-start at boot is an explicit opt-in; no hidden persistence. |
 
 Not implemented here (Phase 6): active port/vuln/brute-force scans. The agent
 answers those methods with `unsupported_method` rather than fabricating results.
@@ -86,6 +86,33 @@ cd sentinel-x\windows-agent
   sessions. Use it only when you understand that trade-off.
 - `check` validates config, roots and local metrics without connecting.
 - `init --force` replaces an existing config (rotate keys first).
+
+## Windows Service mode
+
+The packaged installer can register the visible **Sentinel-X Agent** service
+(`SentinelXAgent`) and requires explicit task selection (auto-start `autostart`
+is unchecked by default). Service config lives at
+`%ProgramData%\SentinelX\agent.json` with `key_scope: "machine"` and a
+machine-scope DPAPI key so the LocalSystem service can decrypt it; the folder
+ACL grants only SYSTEM and Administrators. The interactive window keeps using
+`%LOCALAPPDATA%\SentinelX\agent.json` with user-scope DPAPI.
+
+Runtime behaviour (`sentinel_agent/service.py`):
+
+- Uses pywin32 `ServiceFramework` via `servicemanager.PrepareToHostSingle`.
+- Supervises `AgentRuntime` and restarts it with capped backoff (2 s → 60 s)
+  if the runtime exits unexpectedly; SCM recovery actions also restart on
+  crashes (5 s / 15 s / 60 s).
+- Remote consent from a session-0 service uses `WTSSendMessageW` to the active
+  console session and denies on timeout or when no user is logged in.
+- `config.update` over the socket accepts allowed keys and replies `config.ack`
+  with `applied`, `applied_keys`, `ignored_keys` and `error`.
+- RPC methods `service.status/start/stop/restart/disable/enable/install/uninstall`
+  are exposed to the dashboard. Stop/restart defer the `sc.exe` call ~1 s so
+  the RPC reply is sent before the service stops itself. This code has not been
+  executed against a real SCM in this workspace; it is covered by Linux
+  platform-guard/mocked tests and must be verified on Windows (see
+  `installer/README.md` checklist).
 
 ## Tests
 

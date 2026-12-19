@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import logging
 import time
-from datetime import UTC
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Optional
 
 from fastapi import APIRouter, Body, Depends, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import AnyAuth, AuthContext, OperatorAuth, client_meta, get_db
@@ -31,7 +32,9 @@ from app.schemas.security import (
 from app.services import audit
 from app.services.allowlist import validate_scan_request
 from app.services.devices import resolve_agent
-from app.services.discovery import discover_lan_devices, discover_lan_devices_sync
+from app.services.discovery import discover_lan_devices_sync
+from app.services.events import emit_event
+from app.services.network_devices import normalise_mac
 from app.services.threat_detection import (
     ThreatAnalyzer,
     DefenseEngine,
@@ -40,6 +43,7 @@ from app.services.threat_detection import (
     get_defense_recommendations,
     create_security_incident,
     get_active_incidents_summary,
+    get_incident_manager,
     check_ip_threat,
 )
 from app.services.scan import (
@@ -50,6 +54,8 @@ from app.services.scan import (
     serialise_findings,
 )
 from app.services.settings_store import scan_default_ports
+
+logger = logging.getLogger("sentinel.security")
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -241,7 +247,9 @@ async def device_threat_assessment(
     Returns risk score, threat level, contributing factors,
     and recommended defense actions.
     """
-    mac_normalised = mac_address.lower().replace("-", ":")
+    mac_normalised = normalise_mac(mac_address)
+    if not mac_normalised:
+        raise AppError(400, "invalid_mac", "MAC address must look like aa:bb:cc:dd:ee:ff")
     risk_assessment = assess_device_threat(mac_normalised, db)
 
     # Also get vendor and device type info
@@ -303,9 +311,10 @@ async def incident_detail(
 @router.post("/threat/incident", response_model=dict)
 async def create_incident(
     request: Request,
-    title: str = Body(...),
-    severity: str = Body(...),
-    event_type: str = Body(default=""),
+    title: str = Body(..., embed=True),
+    severity: str = Body(..., embed=True),
+    event_type: str = Body(default="", embed=True),
+    ctx: AuthContext = OperatorAuth,
     db: Session = Depends(get_db),
 ) -> dict:
     """Create a new security incident.
@@ -344,13 +353,10 @@ async def ip_threat_assessment(
     # Additional context from the database
     from app.models import SecurityEvent
 
-    # Check if this IP appears in recent security events
+    # Check if this IP appears in recent security events (JSON payload match).
     recent_events = db.scalar(
-        select(func.count(SecurityEvent)).where(
-            or_(
-                SecurityEvent.data.like(f"%{ip_address}%"),
-                SecurityEvent.source_ip == ip_address,
-            )
+        select(func.count(SecurityEvent.id)).where(
+            cast(SecurityEvent.data, String).like(f"%{ip_address}%")
         )
     ) or 0
 
@@ -378,12 +384,24 @@ async def device_threat_recommendations(
     db: Session = Depends(get_db),
 ) -> list[dict]:
     """Get defense recommendations for a specific device."""
-    mac_normalised = mac_address.lower().replace("-", ":")
+    mac_normalised = normalise_mac(mac_address)
+    if not mac_normalised:
+        raise AppError(400, "invalid_mac", "MAC address must look like aa:bb:cc:dd:ee:ff")
 
     # Get device info from DB
     device = db.scalar(
         select(NetworkDevice).where(NetworkDevice.mac_address == mac_normalised)
     )
+    since = datetime.now(UTC) - timedelta(hours=24)
+    recent_events = db.scalars(
+        select(SecurityEvent)
+        .where(
+            SecurityEvent.created_at >= since,
+            cast(SecurityEvent.data, String).like(f"%{mac_normalised}%"),
+        )
+        .order_by(SecurityEvent.created_at.desc())
+        .limit(50)
+    ).all()
 
     device_info: Optional[dict] = None
     if device:
@@ -393,10 +411,21 @@ async def device_threat_recommendations(
             "device_type": device.device_type,
         }
 
-    recommendations = get_defense_recommendations(
-        "",  # event type not specified for device-level
-        device_info,
-    )
+    recommendations: list[dict] = []
+    seen_actions: set[str] = set()
+    for event_type in dict.fromkeys(e.event_type for e in recent_events):
+        for rec in get_defense_recommendations(event_type, device_info):
+            action = rec.get("action")
+            if action and action not in seen_actions:
+                seen_actions.add(action)
+                rec = {**rec, "event_type": event_type}
+                recommendations.append(rec)
+    if not recommendations:
+        for rec in get_defense_recommendations("", device_info):
+            action = rec.get("action")
+            if action and action not in seen_actions:
+                seen_actions.add(action)
+                recommendations.append(rec)
     return recommendations
 
 
@@ -410,12 +439,9 @@ async def assign_incident(
 ) -> dict:
     """Assign a security incident to an operator."""
     manager = get_incident_manager()
-    incident = manager.get_incident(incident_id)
+    incident = manager.assign_incident(incident_id, operator_id)
     if incident is None:
         raise not_found("security incident")
-
-    incident.assigned_to = operator_id
-    db.commit()
 
     return {
         "incident_id": incident_id,
@@ -456,6 +482,26 @@ async def threat_summary(
     """Get overall threat summary for the dashboard."""
     manager = get_incident_manager()
 
+    devices_at_risk: set[str] = set()
+    for incident_id in list(manager.active_incidents):
+        incident = manager.incidents.get(incident_id)
+        if incident is None:
+            continue
+        for event in incident.events:
+            data = event.data or {}
+            for key in ("mac_address", "bssid", "address"):
+                mac = normalise_mac(str(data.get(key, "") or ""))
+                if mac:
+                    devices_at_risk.add(mac)
+
+    since = datetime.now(UTC) - timedelta(hours=24)
+    recent_events_24h = (
+        db.scalar(
+            select(func.count()).select_from(SecurityEvent).where(SecurityEvent.created_at >= since)
+        )
+        or 0
+    )
+
     return {
         "active_incidents": len(manager.active_incidents),
         "critical_incidents": sum(
@@ -467,18 +513,8 @@ async def threat_summary(
             manager.incidents[iid].risk_score
             for iid in manager.active_incidents
         ),
-        "devices_at_risk": len(
-            set(
-                mac
-                for iid in manager.active_incidents
-                for mac in [
-                    normalise_mac(e.data.get("mac_address", ""))
-                    for e in manager.incidents[iid].events
-                    if e.data.get("mac_address")
-                ]
-            )
-        ),
-        "recent_events_24h": 0,  # Would query DB for actual count
+        "devices_at_risk": len(devices_at_risk),
+        "recent_events_24h": recent_events_24h,
         "timestamp": utcnow().isoformat(),
     }
 
@@ -509,42 +545,63 @@ async def discover_lan(
     devices = await asyncio.to_thread(_discover)
     logger.info("LAN discovery completed: %d devices", len(devices))
 
-    # Also persist any new devices to the database
-    new_devices: list[NetworkDeviceOut] = []
+    # Also persist any new devices to the database so the inventory stays current.
     for device in devices:
-        mac = device.get("mac_address")
+        mac = normalise_mac(device.get("mac_address"))
         if not mac:
             continue
-        # Check if device already exists
         existing = db.scalar(
-            select(NetworkDevice).where(NetworkDevice.mac_address == mac.lower())
+            select(NetworkDevice).where(NetworkDevice.mac_address == mac)
         )
+        now = utcnow()
         if existing is None:
-            # Create new network device record
-            vendor = device.get("vendor", "Unknown")
-            device_type = device.get("device_type", "unknown")
-            ip = device.get("ip_address", "0.0.0.0")
-            hostname = device.get("hostname")
-
             new_dev = NetworkDevice(
-                mac_address=mac.lower(),
-                ip_address=ip,
-                hostname=hostname,
-                vendor=vendor,
-                device_type=device_type,
-                first_seen_at=utcnow(),
-                last_seen_at=utcnow(),
+                mac_address=mac,
+                ip_address=str(device.get("ip_address") or "0.0.0.0"),
+                hostname=device.get("hostname"),
+                vendor=device.get("vendor"),
+                device_type=str(device.get("device_type") or "unknown")[:32],
+                first_seen_at=now,
+                last_seen_at=now,
+                extra={"discovered_via": device.get("source") or "lan_discovery"},
             )
             db.add(new_dev)
             db.commit()
             db.refresh(new_dev)
-            new_devices.append(NetworkDeviceOut.model_validate(new_dev))
+            await emit_event(
+                db,
+                request.app.state.hub,
+                event_type="network.device.discovered",
+                severity=Severity.LOW,
+                source="backend",
+                title=f"New device discovered: {device.get('ip_address') or mac}",
+                description=(
+                    f"{device.get('vendor') or 'Unknown vendor'} device {mac} "
+                    f"at {device.get('ip_address') or 'unknown IP'} was first observed on the LAN."
+                ),
+                data={
+                    "mac_address": mac,
+                    "ip_address": device.get("ip_address"),
+                    "vendor": device.get("vendor"),
+                    "hostname": device.get("hostname"),
+                    "device_type": device.get("device_type"),
+                },
+                commit=True,
+            )
         else:
-            # Update last seen
-            existing.last_seen_at = utcnow()
+            existing.last_seen_at = now
+            if device.get("ip_address"):
+                existing.ip_address = str(device["ip_address"])
+            if device.get("hostname"):
+                existing.hostname = device["hostname"]
+            if device.get("vendor"):
+                existing.vendor = device["vendor"]
             db.commit()
-            new_devices.append(NetworkDeviceOut.model_validate(existing))
+            db.refresh(existing)
 
+    await request.app.state.hub.broadcast(
+        "network.devices", {"updated": len(devices), "source": "lan_discovery"}
+    )
     return devices
 
 

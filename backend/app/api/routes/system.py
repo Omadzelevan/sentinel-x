@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.api.deps import AnyAuth, AuthContext, OperatorAuth, get_db
+from app.api.deps import AnyAuth, AuthContext, OperatorAuth, client_meta, get_db
+from app.core.errors import AppError
 from app.models import (
     Agent,
     Device,
@@ -20,14 +22,17 @@ from app.models import (
 )
 from app.models.base import utcnow
 from app.schemas.security import OverviewOut, ScanJobOut, SecurityEventOut
+from app.services import audit
+from app.services.devices import resolve_agent
+from app.websocket.hub import envelope
 from app.services.service import (
-    install_sync,
-    uninstall_sync,
     start_service_sync,
     stop_service_sync,
     restart_service_sync,
     get_status_sync,
 )
+
+logger = logging.getLogger("sentinel.system")
 
 router = APIRouter(tags=["system"])
 
@@ -106,6 +111,13 @@ async def overview(
         or 0
     )
     network_devices = db.scalar(select(func.count()).select_from(NetworkDevice)) or 0
+    handhelds = db.scalars(select(Device).where(Device.kind == DeviceKind.ESP32)).all()
+    wifi_networks_detected = sum(
+        int((d.attributes or {}).get("wifi_count") or 0) for d in handhelds
+    )
+    ble_devices_detected = sum(
+        int((d.attributes or {}).get("ble_count") or 0) for d in handhelds
+    )
     recent = db.scalars(
         select(SecurityEvent).order_by(SecurityEvent.created_at.desc(), SecurityEvent.id.desc()).limit(8)
     ).all()
@@ -121,6 +133,8 @@ async def overview(
         unacknowledged_events=unack,
         events_last_24h=last_24h,
         network_devices=network_devices,
+        wifi_networks_detected=wifi_networks_detected,
+        ble_devices_detected=ble_devices_detected,
         dashboards_connected=hub.dashboard_count,
         recent_events=[SecurityEventOut.model_validate(e) for e in recent],
         latest_scan=ScanJobOut.model_validate(last_scan) if last_scan else None,
@@ -132,38 +146,88 @@ async def overview(
 
 @router.post("/service/start", response_model=dict)
 async def service_start(request: Request, ctx: AuthContext = OperatorAuth, db: Session = Depends(get_db)) -> dict:
-    """Start the Sentinel-X Agent Windows Service."""
-    result = install_sync()
-    if result["ok"]:
-        return {"ok": True, "message": result["message"]}
-    raise AppError(400, "service_error", result.get("error", "unknown error"))
+    """Start the agent service on the backend host (legacy; use /agents/{id}/service/start)."""
+    result = start_service_sync()
+    if result.get("ok"):
+        return {"ok": True, "message": result.get("message", "Service start requested")}
+    raise AppError(400, "service_error", result.get("error") or result.get("message") or "unknown error")
 
 
 @router.post("/service/stop", response_model=dict)
 async def service_stop(request: Request, ctx: AuthContext = OperatorAuth, db: Session = Depends(get_db)) -> dict:
-    """Stop the Sentinel-X Agent Windows Service."""
+    """Stop the agent service on the backend host (legacy; use /agents/{id}/service/stop)."""
     result = stop_service_sync()
-    if result["ok"]:
-        return {"ok": True, "message": result["message"]}
-    raise AppError(400, "service_error", result.get("error", "unknown error"))
+    if result.get("ok"):
+        return {"ok": True, "message": result.get("message", "Service stop requested")}
+    raise AppError(400, "service_error", result.get("error") or result.get("message") or "unknown error")
 
 
 @router.post("/service/restart", response_model=dict)
 async def service_restart(request: Request, ctx: AuthContext = OperatorAuth, db: Session = Depends(get_db)) -> dict:
-    """Restart the Sentinel-X Agent Windows Service."""
+    """Restart the agent service on the backend host (legacy; use /agents/{id}/service/restart)."""
     result = restart_service_sync()
-    if result["ok"]:
-        return {"ok": True, "message": result["message"]}
-    raise AppError(400, "service_error", result.get("error", "unknown error"))
+    if result.get("ok"):
+        return {"ok": True, "message": result.get("message", "Service restart requested")}
+    raise AppError(400, "service_error", result.get("error") or result.get("message") or "unknown error")
 
 
 @router.post("/service/status", response_model=dict)
 async def service_status(request: Request, ctx: AuthContext = AnyAuth, db: Session = Depends(get_db)) -> dict:
-    """Get the Sentinel-X Agent Windows Service status."""
+    """Get the agent service status on the backend host (legacy)."""
     result = get_status_sync()
-    if result["ok"]:
-        return {"ok": True, "status": result["status"]}
-    raise AppError(400, "service_error", result.get("error", "unknown error"))
+    if result.get("ok"):
+        return {"ok": True, "status": result.get("status")}
+    raise AppError(400, "service_error", result.get("error") or result.get("message") or "unknown error")
+
+
+@router.post("/agents/{agent_id}/service/{action}", response_model=dict)
+async def agent_service_control(
+    agent_id: str,
+    action: str,
+    request: Request,
+    ctx: AuthContext = OperatorAuth,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Start, stop, restart, enable, disable, install or inspect the Sentinel-X Agent
+    Windows Service through the connected agent's authenticated RPC channel."""
+    allowed = {"install", "uninstall", "start", "stop", "restart", "status", "disable", "enable"}
+    if action not in allowed:
+        raise AppError(
+            400,
+            "invalid_service_action",
+            f"Unsupported service action '{action}'",
+            details={"allowed": sorted(allowed)},
+        )
+    if action == "status":
+        # Read-only inspection is allowed here as well.
+        pass
+    agent = resolve_agent(db, agent_id, require_online=True)
+    hub = request.app.state.hub
+    settings = request.app.state.settings
+    result = await hub.rpc(
+        agent.device.device_id,
+        f"service.{action}",
+        {},
+        timeout=settings.agent_rpc_timeout_seconds,
+    )
+    if action != "status":
+        ip, user_agent = client_meta(request)
+        audit.record(
+            db,
+            action=f"agent.service.{action}",
+            actor=ctx.user,
+            resource_type="agent",
+            resource_id=agent.agent_id,
+            ip_address=ip,
+            user_agent=user_agent,
+            details={"device_id": agent.device.device_id},
+        )
+        db.commit()
+        await hub.broadcast(
+            "agent.service",
+            {"agent_id": agent.agent_id, "device_id": agent.device.device_id, "action": action},
+        )
+    return {"ok": True, "agent_id": agent.agent_id, "action": action, "result": result}
 
 
 @router.post("/device/{device_id}/config", response_model=dict)
@@ -173,36 +237,98 @@ async def device_config_update(
     ctx: AuthContext = OperatorAuth,
     db: Session = Depends(get_db),
 ) -> dict:
-    """Send a configuration update to a registered device.
-
-    The request body contains the configuration key-value pairs to update.
-    The backend forwards the update to the connected device via WebSocket.
-    """
-    from app.services.service import start_service_async, stop_service_async
-    
+    """Send a remote configuration update to a connected agent or ESP32 device."""
     hub = request.app.state.hub
-    
-    # Resolve the device to get its key
-    from app.models import Device
     device = db.scalar(select(Device).where(Device.device_id == device_id))
     if device is None:
         raise AppError(404, "device_not_found", f"Device {device_id} not found")
-    
-    # If the device has an associated agent, send through the agent
-    if device.agent is not None and hub.is_online(device.agent.agent_id):
-        # Get the config from the request
+
+    try:
         body = await request.json()
-        config = body.get("config", {})
-        force = body.get("force", False)
-        
-        # Send the config update to the agent
-        success = await hub.send_config_update(device.agent.agent_id, config, force=force)
-        if success:
-            return {"ok": True, "message": "Configuration update sent to device", "device_id": device_id}
-        else:
-            raise AppError(503, "agent_offline", "Device is not connected")
-    
-    # If no agent is connected, store the config for later delivery
-    # (The device will receive it when it reconnects)
-    # For now, return an error if no agent is available
-    raise AppError(503, "agent_offline", "No connected agent available for device configuration")
+    except Exception:
+        raise AppError(400, "invalid_json", "Request body must be valid JSON") from None
+    if not isinstance(body, dict) or not isinstance(body.get("config"), dict) or not body["config"]:
+        raise AppError(400, "invalid_config", "Body must contain a non-empty 'config' object")
+    config = body["config"]
+    force = body.get("force", False)
+    if not isinstance(force, bool):
+        raise AppError(400, "invalid_config", "'force' must be a boolean")
+
+    if not hub.is_online(device.device_id):
+        raise AppError(503, "device_offline", "Device is not connected")
+    success = await hub.send_config_update(device.device_id, config, force=force)
+    if not success:
+        raise AppError(503, "device_offline", "Device connection dropped while sending configuration")
+
+    ip, user_agent = client_meta(request)
+    audit.record(
+        db,
+        action="device.config_update",
+        actor=ctx.user,
+        resource_type="device",
+        resource_id=device.device_id,
+        ip_address=ip,
+        user_agent=user_agent,
+        details={"keys": sorted(str(k) for k in config.keys()), "force": force},
+    )
+    db.commit()
+    return {"ok": True, "message": "Configuration update sent to device", "device_id": device_id}
+
+
+@router.post("/device/{device_id}/ota", response_model=dict)
+async def device_ota_update(
+    device_id: str,
+    request: Request,
+    ctx: AuthContext = OperatorAuth,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Queue a signed firmware update for a connected ESP32-S3 sensor device.
+
+    The backend only relays the manifest. The firmware verifies the HTTPS
+    transport, the SHA-256 digest and the digital signature with its embedded
+    public key before switching the boot partition.
+    """
+    device = db.scalar(select(Device).where(Device.device_id == device_id))
+    if device is None:
+        raise AppError(404, "device_not_found", f"Device {device_id} not found")
+    if device.kind != DeviceKind.ESP32:
+        raise AppError(400, "ota_unsupported", "OTA is only supported for ESP32 sensor devices")
+    try:
+        body = await request.json()
+    except Exception:
+        raise AppError(400, "invalid_json", "Request body must be valid JSON") from None
+    if not isinstance(body, dict):
+        raise AppError(400, "invalid_ota", "Request body must be a JSON object")
+    url = body.get("url")
+    sha256 = body.get("sha256")
+    signature = body.get("signature")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise AppError(400, "invalid_ota", "'url' must be an https:// URL")
+    if not isinstance(sha256, str) or len(sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha256):
+        raise AppError(400, "invalid_ota", "'sha256' must be 64 hexadecimal characters")
+    if not isinstance(signature, str) or len(signature) < 64 or any(c not in "0123456789abcdefABCDEF" for c in signature):
+        raise AppError(400, "invalid_ota", "'signature' must be a hexadecimal signature string")
+
+    hub = request.app.state.hub
+    if not hub.is_online(device.device_id):
+        raise AppError(503, "device_offline", "Device is not connected")
+    sent = await hub.send_peer(
+        device.device_id,
+        envelope("ota.update", {"url": url, "sha256": sha256.lower(), "signature": signature.lower()}),
+    )
+    if not sent:
+        raise AppError(503, "device_offline", "Device connection dropped while sending the update")
+
+    ip, user_agent = client_meta(request)
+    audit.record(
+        db,
+        action="device.ota_update",
+        actor=ctx.user,
+        resource_type="device",
+        resource_id=device.device_id,
+        ip_address=ip,
+        user_agent=user_agent,
+        details={"url": url[:200], "sha256": sha256.lower()},
+    )
+    db.commit()
+    return {"ok": True, "device_id": device_id, "message": "Signed OTA manifest sent to device"}

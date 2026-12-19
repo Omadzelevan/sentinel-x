@@ -40,6 +40,14 @@ async def emit_event(
     )
     db.add(event)
     db.flush()
+    # Correlate high-risk events into the incident/defense queue. This is
+    # best-effort; a correlation failure must never lose the persisted event.
+    try:
+        from app.services.threat_detection import register_event_for_incident
+
+        register_event_for_incident(event)
+    except Exception:  # pragma: no cover - defensive
+        pass
     payload = SecurityEventOut.model_validate(event).model_dump(mode="json")
     if commit:
         db.commit()

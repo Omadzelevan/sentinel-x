@@ -1,56 +1,79 @@
-# SENTINEL X Windows installer
+# SENTINEL X Windows installer (v1.1.0)
 
-This installer packages the existing Windows Agent and installs it per user on
-64-bit Windows 10/11. It does not install a service, scheduled task, startup
-entry, or hidden process. The Agent remains visible with its status window and
-emergency disconnect control.
+Installs the SENTINEL X Windows Agent (`SentinelXAgent.exe`) and optionally
+registers the legitimate **Sentinel-X Agent** Windows Service (service key
+`SentinelXAgent`). The service is visible in Services (`services.msc`), Task
+Manager and `sc query`; it is not hidden and does not bypass Defender,
+firewall or any security control.
 
-## Backend registration and credentials
+- **Auto-start is an explicit opt-in.** The `autostart` task is unchecked by
+  default. The installer never enables persistence without the operator's
+  selection.
+- **No admin token is stored.** Create the Agent in the dashboard first and
+  paste its one-time `sxk_...` key into the wizard.
+- **TLS is required.** The wizard accepts only `https://` or `wss://` backend
+  URLs; the Agent keeps certificate verification enabled.
 
-The existing backend has `POST /api/devices/register`, which requires an
-administrator access token and returns a one-time key. It does not expose a
-separate unauthenticated device-pairing flow. Register an **Agent** through the
-existing administrator dashboard first, then provide the returned `sxk_...`
-key to the installer's masked key field. The installer derives `/ws/agent` from
-the secure backend base URL. It does not ask for or place an admin token in the
-installer.
+## What setup does
 
-The key is not passed on the command line or written to build logs. The wizard
-writes configuration under `%LOCALAPPDATA%\SentinelX\agent.json`; the installer
-removes inherited ACLs and grants access to the current user, SYSTEM, and local
-Administrators. On Windows, the Agent encrypts the key with current-user DPAPI
-and keeps the JSON file ACL-protected as an additional layer. Existing
-plaintext-key configurations remain readable and are migrated when the Agent
-loads them. DPAPI data is tied to the Windows user profile; keep the same
-profile to reuse the saved configuration, or reinstall with a newly issued key
-after changing accounts. Use a dedicated Windows account on shared computers.
+1. Copies `SentinelXAgent.exe` to `{autopf}\SENTINEL X` (normally
+   `C:\Program Files\SENTINEL X`). Administrator elevation is required.
+2. Collects the backend base URL, one-time Agent key, and a dedicated file
+   sharing folder (the Agent's only file root).
+3. Writes configuration:
+   - `%LOCALAPPDATA%\SentinelX\agent.json` — interactive Agent window, key
+     protected with current-user DPAPI (`dpapi:v1:`), ACL restricted to the
+     user, SYSTEM and Administrators.
+   - `%ProgramData%\SentinelX\agent.json` — only when the service task is
+     selected. `key_scope` is `machine`, the key is protected with
+     machine-scope DPAPI (`dpapi-machine:v1:`), and the folder ACL grants only
+     SYSTEM and Administrators. This is what lets the LocalSystem service
+     decrypt its own key.
+4. The packaging invokes the bundled Agent with `protect-config [--machine]`
+   before activating each configuration file, so the plaintext key is not kept.
+5. If the `installservice` task is selected, registers/updates
+   `SentinelXAgent` with `sc.exe`:
+   - `binPath`: `"<app>\SentinelXAgent.exe" service --config "<ProgramData>\SentinelX\agent.json"`
+   - `start= auto` only if `autostart` is checked, otherwise `start= demand`
+   - `DisplayName` and `Description`
+   - crash recovery: `sc failure ... actions= restart/5000/restart/15000/restart/60000`
+     with `failureflag 1` (controlled recovery, not stealth persistence).
+6. Starts the service after installation if `autostart` is checked or the
+   `startservice` task is selected (both default to starting after install;
+   `autostart` itself remains unchecked). Startup is verified by polling the
+   service status; a failure shows an error instead of being silent.
+7. The optional `launchtray` task launches the interactive Agent window; it is
+   unchecked by default.
 
-If a configuration already exists, setup asks whether to replace it; choosing
-No keeps the existing key and settings. New configuration is written to a
-temporary file with a restrictive ACL, encrypted by the packaged Agent using
-current-user DPAPI, then activated. Setup stops and removes the temporary file
-if protection fails.
+When `installservice` is not selected, setup removes an existing
+`SentinelXAgent` service from a previous version so the installation state
+matches the operator's choice.
 
-The wizard requires `https://` or `wss://`; TLS verification remains enabled in
-the Agent. Configure `ws://` only by manually preparing the Agent's local
-configuration for an isolated lab. The chosen file share folder is added as the
-Agent's only file root. Choose a dedicated folder with no unrelated data.
-Remote screen, terminal, and file sessions continue to require local consent.
+The local Agent status window uses `%LOCALAPPDATA%\SentinelX\agent.json`, while
+the SCM-launched service uses `%ProgramData%\SentinelX\agent.json` and machine
+DPAPI. Both connect outbound over WSS to `/ws/agent` with their key.
+
+## Wizard fields and validation
+
+| Field / task | Default | Notes |
+| --- | --- | --- |
+| Backend base URL | `https://` | Must be `https://` or `wss://` with host, optional valid port; no userinfo, query or fragment; `/ws/agent` is derived automatically |
+| One-time Agent key | empty (masked) | Must match `sxk_<12 hex>_<token>` |
+| File sharing folder | `%USERPROFILE%\SentinelXShare` | Created if missing; used as the only `file_roots` entry |
+| Install Sentinel-X Agent as a Windows Service (`installservice`) | checked | Service appears in Services and Task Manager |
+| Start service automatically at Windows boot (`autostart`) | **unchecked** | Opt-in `start= auto`; otherwise `start= demand` |
+| Start the service now (`startservice`) | checked | Only acted on when the service task is selected |
+| Desktop shortcut (`desktopicon`) | unchecked | |
+| Launch interactive Agent now (`launchtray`) | unchecked | |
 
 ## Build requirements
 
 - Windows 10/11 x64
-- Python 3.12 or newer
-- Inno Setup 6 or 7 (`ISCC.exe` available on PATH or installed in its standard
-  location)
-- Internet access for the first build to install Python dependencies
-
-The build script creates `installer/.venv-build`, installs the pinned
-PyInstaller and Agent runtime dependencies, generates the SENTINEL X icon, and
-builds the single-file
-`dist/SentinelXAgent.exe`, compiles `installer/SENTINEL-X.iss`, then verifies
-both outputs and prints sizes and SHA-256 hashes. No Python runtime is required
-on the destination computer.
+- Python 3.12+ on `PATH`
+- Inno Setup 6 or 7 (`ISCC.exe` on `PATH` or in its standard install location)
+- Internet access the first time, to install packages into
+  `installer/.venv-build` (`requirements-build.txt` includes PyInstaller,
+  `pywin32==308`, and the Agent runtime dependencies)
 
 From the repository root in PowerShell:
 
@@ -58,121 +81,77 @@ From the repository root in PowerShell:
 powershell -ExecutionPolicy Bypass -File .\installer\build.ps1
 ```
 
-The final deliverable is `dist/SENTINEL-X-Setup.exe`. If ISCC is missing, install
-Inno Setup from the [official download page](https://jrsoftware.org/inno-setup/downloads)
-and rerun the build. The build script never downloads or silently installs
-Inno Setup.
+`build.ps1` creates the isolated build environment, generates the icon, builds
+the single-file `dist\SentinelXAgent.exe` with hidden imports for
+`sentinel_agent.service`, `sentinel_agent.rpc` and `pywin32` service modules,
+compiles `installer\SENTINEL-X.iss`, and prints SHA-256 hashes for both
+artifacts. The destination PC does not need Python.
 
-## Install and verify
+## Upgrade, configuration preservation and uninstall
 
-1. In the dashboard, sign in as an administrator and register an Agent. Keep
-   the one-time key private.
-2. Run `SENTINEL-X-Setup.exe`. Installation is per user and does not need
-   administrator rights.
-3. Enter the HTTPS/WSS backend base URL, one-time Agent key, and a dedicated
-   file sharing folder. The key field is masked.
-4. Optionally select a Desktop shortcut and/or launch the visible Agent when
-   setup finishes. Launch-after-install is unchecked by default.
-5. Confirm the Agent status window reports a secure connection. Check the
-   dashboard Agents/Devices view for online state and telemetry.
-6. Use the window's emergency disconnect button to stop the session. No
-   autostart or persistence is enabled.
+- On upgrade, setup stops an existing `SentinelXAgent` service before copying
+  files.
+- If configuration already exists at the relevant path, the wizard asks whether
+  to keep it. **Yes** keeps the existing backend URL/key/settings and skips
+  rewriting config; **No** replaces it with the values entered in the wizard.
+- **Upgrading from the old v1.0.0 per-user release:** v1.0.0 installed without
+  elevation under the user profile and had no service. Uninstall v1.0.0 first
+  and choose **No** when asked to remove configuration, then install v1.1.0;
+  the `%LOCALAPPDATA%\SentinelX\agent.json` config is reused/preserved.
+- Service control from the dashboard ("Sentinel-X Agent" in Devices): start,
+  stop, restart, status, disable auto-start (`start= disabled`) and enable
+  auto-start (`start= auto`). These call the authenticated agent over its
+  outbound WSS RPC (`service.*` methods). Stopping/restarting is deferred ~1 s
+  so the RPC reply is delivered before the service stops itself.
+- Uninstall asks two separate questions:
+  1. Remove the `SentinelXAgent` service? (Yes removes it; No leaves it.)
+  2. Remove saved Agent configuration/device keys from `%LOCALAPPDATA%` and
+     `%ProgramData%`? (No is the default and keeps them for reinstall.)
+- The dedicated file sharing folder and its contents are never deleted by the
+  uninstaller.
+- Uninstall requires the same elevation used to install the service; otherwise
+  Windows will not let `sc delete` remove `SentinelXAgent`.
 
-## Uninstall and data
+## Security and compliance notes
 
-The uninstaller removes the application and shortcuts. It asks whether to remove
-the saved backend configuration and key; choosing **No** preserves them for a
-later reinstall. The file sharing folder and its contents are never deleted by
-the uninstaller.
+- Only an outbound WSS client is used; there is no inbound listening port on
+  the Windows host for agent management.
+- The service is a normal Windows Service visible to administrators and
+  endpoint security tools. It does not tamper with Defender/firewall settings
+  or hide from Task Manager.
+- Remote screen, terminal and file sessions still require local on-host
+  consent. When running as a session-0 service, consent is requested through
+  `WTSSendMessageW` on the active console session and denied on timeout or when
+  no user is logged in.
+- Backend access tokens, refresh tokens and rate limits are handled by the
+  backend; see `docs/security.md` and `docs/remote-access.md`.
 
-## Exact install and uninstall steps
+## Verification status (important)
 
-Install:
+This v1.1.0 installer and the service-mode Agent were edited on a Linux
+workstation. **They have not been compiled with Inno Setup or executed on
+Windows in this environment.** The previously published `v1.0.0` installer was
+built on Windows with PyInstaller/Inno Setup, but it predates the service,
+machine-DPAPI, remote service control and dashboard changes described here.
 
-1. In the existing dashboard, register an Agent and copy its one-time `sxk_...`
-   key. Do not put the key in a command, issue, or build log.
-2. Run `dist\SENTINEL-X-Setup.exe` as the intended Windows user.
-3. Enter the HTTPS/WSS backend base URL and key, then select a dedicated
-   subfolder under that user's profile for file access.
-4. Finish setup. Launch the Agent from the final wizard page if desired, or use
-   Start → SENTINEL X → SENTINEL X Agent. Confirm its status window and the
-   existing dashboard show the connection.
+To verify on a Windows test machine:
 
-Uninstall:
-
-1. Close the Agent status window.
-2. Open Windows Settings → Apps → Installed apps (or Apps & features), select
-   SENTINEL X Agent, and choose Uninstall. Alternatively run
-   `%LOCALAPPDATA%\Programs\SENTINEL X\unins000.exe` as the installing user.
-3. Choose **Yes** to remove `%LOCALAPPDATA%\SentinelX\agent.json` and its saved
-   key, or **No** to preserve them. The selected file access folder and its
-   contents are preserved either way.
-
-## End-to-end verification report
-
-Only executed checks are reported as passed. A successful build is not an
-interactive installation. No test backend or test Agent key was available, so
-the WSS/authentication test is **NOT TESTED**.
-
-- Source inspection: installer, build script, Agent configuration, and README.
-- Wizard URL validation, masked key, folder picker, and invalid-input handling:
-  **NOT TESTED** interactively.
-- Clean Windows profile install, Agent launch/config loading, uninstall
-  prompts/file removal, and folder preservation: **NOT TESTED** (no isolated
-  Windows account or elevated test environment was available; the primary
-  profile was not used for an install test).
-- Backend WSS connection/authentication: **NOT TESTED** without test service
-  and test key.
-- DPAPI save/load and plaintext migration: PASS in the Windows test suite and
-  in the packaged executable test below.
-- Build, SHA-256, and Authenticode status: final recorded values below.
-
-### Final build and test record
-
-**Passed**
-
-- Source inspection of `installer/SENTINEL-X.iss`, `installer/build.ps1`, Agent
-  config/security code, and installer/Agent README files.
-- `cd windows-agent; ..\.venv\Scripts\python.exe -m pytest tests -q --tb=no`:
-  exit code 0 (100% completion; one test was skipped by the existing suite).
-  This included Windows DPAPI round-trip and legacy plaintext migration tests.
-- Built executable `--version`: printed `sentinel-agent 0.3.0`, exit code 0.
-- Packaged executable `protect-config` and `check` on a temporary config with a
-  dummy key: exit code 0; on-disk JSON contained the `dpapi:v1:` envelope and
-  did not contain the dummy key; offline check reported TLS enabled and
-  collected local status. No network connection was attempted.
-- Final build command
-  `powershell -ExecutionPolicy Bypass -File .\installer\build.ps1 -SkipBuildEnvironment`:
-  exit code 0; PyInstaller 6.22.3 / Python 3.14.3 and Inno Setup 7.1.1
-  completed successfully.
-- Final setup SHA-256:
-  `2D7902B5A695DE39552F56F765D538729ACED8188C1EB116D40E70F5983E4B46`.
-- Authenticode status: installer **NotSigned**; Agent executable **NotSigned**.
-
-**Failed**
-
-- The first final-build attempt failed during Inno Setup resource update with
-  `EndUpdateResource` error 110. A complete retry succeeded; the delivered
-  setup is from that successful build.
-
-**Not tested**
-
-- Interactive wizard URL validation, masked key display, folder picker, and
-  invalid-input handling.
-- Install/uninstall in a clean Windows account, installed GUI Agent startup,
-  uninstall configuration prompt, installed-file removal, and actual share
-  folder preservation. No isolated Windows account/elevated test environment
-  was available; the primary profile was not used for an install test.
-- Live backend WSS connectivity and authentication: no test backend/key was
-  available. The Agent's offline `check` does not test this.
-
-The generated installer contains no real key. Never put real credentials in
-this report.
-
-## Build and test notes
-
-The generated setup contains no real key or backend URL; those are entered at
-installation time. This source directory contains the Inno Setup wizard and
-PowerShell build script. Build success, executable launching, network
-connectivity, and uninstallation must be reported only after those steps are
-actually run on Windows.
+1. Run `installer\build.ps1`; confirm `dist\SentinelXAgent.exe` and
+   `dist\SENTINEL-X-Setup.exe` are produced.
+2. Install with the service task enabled, `autostart` unchecked, and
+   `startservice` checked; confirm `sc query SentinelXAgent` reports `RUNNING`
+   and `sc qc SentinelXAgent` shows the expected `binPath` and `start= demand`.
+3. Confirm the dashboard shows the agent online and telemetry arriving.
+4. Reboot: with `start= demand` the service should not auto-start; enable
+   auto-start via the dashboard or reinstall with `autostart` checked (or use
+   Services), reboot, and confirm it starts at boot without a console window.
+5. From the dashboard test restart, stop/start, disable and enable. Confirm
+   audit log entries `agent.service.*`.
+6. Stop the service/process unexpectedly and confirm SCM recovery restarts it
+   after ~5 s.
+7. Run setup again over the existing install and confirm the Keep config
+   prompt preserves the working configuration.
+8. Uninstall both with service removal and config removal, checking each
+   prompt and that the sharing folder remains.
+9. Check Event Viewer / `sc query` / Task Manager to confirm the service is
+   visible and there is no hidden persistence.

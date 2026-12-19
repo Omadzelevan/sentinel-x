@@ -40,6 +40,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/network", label: "Network", icon: Network },
   { to: "/remote", label: "Remote Sessions", icon: MonitorSmartphone },
   { to: "/scans", label: "Scans & Assessments", icon: Radar },
+  { to: "/threats", label: "Threat Detection & Defense", icon: ShieldAlert },
   { to: "/events", label: "Security Events", icon: ShieldAlert },
   { to: "/inventory", label: "Network Inventory", icon: Router },
   { to: "/wireless", label: "Wi-Fi & BLE", icon: Wifi },

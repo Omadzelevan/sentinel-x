@@ -168,6 +168,8 @@ class OverviewOut(APIModel):
     unacknowledged_events: int
     events_last_24h: int
     network_devices: int
+    wifi_networks_detected: int = 0
+    ble_devices_detected: int = 0
     dashboards_connected: int
     recent_events: list[SecurityEventOut] = []
     latest_scan: ScanJobOut | None = None

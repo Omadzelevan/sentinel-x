@@ -9,3 +9,5 @@ PyJWT>=2.8,<3.0
 argon2-cffi>=23.1,<26.0
 python-multipart>=0.0.9
 cryptography>=42.0
+
+aiohttp>=3.9

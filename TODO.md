@@ -5,6 +5,69 @@ audit. `[x]` = implemented **and** covered by a passing test or a verified
 manual check. Unchecked items are genuinely not done or not verified on this
 machine — see the note next to each.
 
+# SENTINEL X — TODO
+
+Live task list. Updated at the end of every phase and after the hardening
+audit. `[x]` = implemented **and** covered by a passing test or a verified
+manual check. Unchecked items are genuinely not done or not verified on this
+machine — see the note next to each.
+
+## Phase 11 — Full-spec pass (implemented; hardware/Windows items unverified)
+- [x] Windows agent as legitimate "Sentinel-X Agent" Windows Service:
+      pywin32 SCM framework (`PrepareToHostSingle`), `sc.exe` install/uninstall/
+      start/stop/restart/start-type, supervised runtime health/restart backoff,
+      SCM crash recovery, `WTSSendMessageW` console consent for session 0,
+      `service.*` RPC methods with deferred stop/restart — code + Linux-guarded
+      tests; **real SCM/Service run NOT verified on Windows here**
+      (`windows-agent/sentinel_agent/service.py`,
+      `windows-agent/tests/test_service_and_config_update.py`)
+- [x] Machine-scope DPAPI (`dpapi-machine:v1:`) config for the service under
+      `%ProgramData%\SentinelX\agent.json`, ACL SYSTEM+Administrators; user
+      scope preserved for interactive window; `key_scope` config field and
+      `init --key-scope`/`protect-config --machine` — Linux tests for config
+      serialization; **DPAPI round-trip itself Windows-only**
+- [x] Installer v1.1.0 (`installer/SENTINEL-X.iss`): admin, Program Files,
+      service task checked, autostart opt-in (unchecked), start service,
+      DPAPI-protected config, service registration/recovery, upgrade config
+      preservation prompt, separate uninstall prompts for service/config —
+      **not compiled with Inno Setup or installed on Windows in this env**
+- [x] Dashboard service control + remote config/OTA API methods and Devices UI;
+      Overview Wi-Fi/BLE counts; `npm run build` passes
+- [x] Threat Detection & Defense page rewritten with real summary, incidents,
+      detail/resolve, device assessment and recommendations; route/nav added;
+      empty/no-data states, no simulated events
+- [x] Backend: passive wireless analyzer (open/WEP/channel change/evil twin/
+      BLE name impersonation) persisted as events; incident correlation with
+      defense actions; `recent_events_24h`/`devices_at_risk` DB-backed; config
+      update and signed OTA manifest relay; agent service RPC endpoints
+      (audited); device revoke-sessions/disable/enable; disabled devices remain
+      disabled on disconnect cleanup; tests added (118 passed)
+- [x] ESP32-S3 N16R8 Arduino firmware rewrite: passive Wi-Fi async scan,
+      passive non-blocking BLE scan with callbacks, NVS runtime config,
+      WSS with mandatory CA validation + backoff reconnect, hello capabilities/
+      sensor status, `config.update`/`config.ack`, watchdog, signed OTA
+      (HTTPS + SHA-256 + public-key verify before `Update.end`) —
+      **NOT compiled with arduino-cli/ESP-IDF and NOT run on hardware here**
+      (`firmware/arduino/SentinelX/SentinelX.ino`,
+      `firmware/arduino/SentinelX/config.example.h` sanitized, README rewritten)
+- [x] Remote connectivity: `docs/remote-access.md` + `deploy/` Caddy/Nginx
+      templates, `.env.example` proxy/host/dashboard settings; **no public
+      domain/tunnel test performed**
+- [x] Windows agent `config.update` handler fixed (envelope path, frozen
+      dataclass update via `with_updates`, allowed keys, `config.ack` with
+      applied/ignored/error) + tests
+- [x] Agent build script hidden imports for pywin32/service modules; build
+      requirements include `pywin32==308`
+- [ ] Verify on Windows: compile installer, service install/start/reboot/
+      crash-recovery/stop/restart/disable/enable/uninstall, DPAPI decrypt,
+      SmartScreen/Defender behavior with unsigned binary
+- [ ] Verify on ESP32-S3 hardware: Arduino core 3.x compile, Wi-Fi/BLE scans,
+      TLS handshake, NVS persistence, reconnect, signed OTA success/rejection
+- [ ] Verify public deployment on a real domain/tunnel with valid certificates
+- [x] `scripts/smoke_e2e.py` passed on Linux after final backend changes
+      (backend + real agent socket: system/network/processes, screen frame,
+      terminal allowlist, file jail, security events)
+
 ## Phase 9 — Hardening audit fixes (verified)
 - [x] Global settings: typed validation on write (`400 invalid_setting_value`,
       booleans rejected, ranges enforced), re-validation on read with fallback

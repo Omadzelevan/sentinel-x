@@ -23,7 +23,13 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from sentinel_agent.errors import ConfigError
-from sentinel_agent.secure_store import DPAPI_PREFIX, protect_api_key, unprotect_api_key, write_private_text
+from sentinel_agent.secure_store import (
+    DPAPI_MACHINE_PREFIX,
+    DPAPI_PREFIX,
+    protect_api_key,
+    unprotect_api_key,
+    write_private_text,
+)
 
 API_KEY_RE = re.compile(r"^sxk_[0-9a-f]{12}_[A-Za-z0-9_\-]{16,}$")
 DEFAULT_CONFIG_NAME = "agent.json"
@@ -37,6 +43,16 @@ def default_config_path() -> Path:
     if base:
         return Path(base) / "SentinelX" / DEFAULT_CONFIG_NAME
     return Path.home() / ".config" / "sentinel-x" / DEFAULT_CONFIG_NAME
+
+
+def default_service_config_path() -> Path:
+    """Config location readable by the Windows Service (SYSTEM)."""
+    import os
+
+    if sys.platform == "win32":
+        base = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+        return Path(base) / "SentinelX" / DEFAULT_CONFIG_NAME
+    return Path.home() / ".config" / "sentinel-x-service" / DEFAULT_CONFIG_NAME
 
 
 def default_file_root() -> Path:
@@ -63,6 +79,7 @@ class AgentConfig:
     arp_interval_seconds: float = 60.0
     log_level: str = "INFO"
     gui: bool = True
+    key_scope: str = "user"  # user (interactive DPAPI) | machine (Windows Service)
 
     # ---------------------------------------------------------------- loading
     @classmethod
@@ -78,7 +95,11 @@ class AgentConfig:
             raise ConfigError("agent config must be a JSON object")
         config = cls.from_dict(raw)
         stored_key = raw.get("api_key")
-        if sys.platform == "win32" and isinstance(stored_key, str) and not stored_key.startswith(DPAPI_PREFIX):
+        if (
+            sys.platform == "win32"
+            and isinstance(stored_key, str)
+            and not stored_key.startswith((DPAPI_PREFIX, DPAPI_MACHINE_PREFIX))
+        ):
             try:
                 config.save(path)
             except OSError as exc:
@@ -107,6 +128,7 @@ class AgentConfig:
             "arp_interval_seconds",
             "log_level",
             "gui",
+            "key_scope",
         }
         unknown = set(raw) - allowed
         if unknown:
@@ -133,7 +155,7 @@ class AgentConfig:
         if not isinstance(server_url, str) or not server_url.strip():
             raise ConfigError("server_url must be a non-empty string")
         stored_key = raw["api_key"]
-        if isinstance(stored_key, str) and stored_key.startswith(DPAPI_PREFIX):
+        if isinstance(stored_key, str) and stored_key.startswith((DPAPI_PREFIX, DPAPI_MACHINE_PREFIX)):
             try:
                 api_key = unprotect_api_key(stored_key)
             except (OSError, ValueError, UnicodeDecodeError) as exc:
@@ -142,6 +164,14 @@ class AgentConfig:
             api_key = stored_key
         if not isinstance(api_key, str) or not API_KEY_RE.match(api_key):
             raise ConfigError("api_key must look like sxk_<12 hex>_<token>")
+        if "key_scope" in raw:
+            key_scope = str(raw.get("key_scope"))
+        elif isinstance(stored_key, str) and stored_key.startswith(DPAPI_MACHINE_PREFIX):
+            key_scope = "machine"
+        else:
+            key_scope = "user"
+        if key_scope not in ("user", "machine"):
+            raise ConfigError("key_scope must be 'user' or 'machine'")
 
         config = cls(
             server_url=server_url.strip(),
@@ -162,6 +192,7 @@ class AgentConfig:
             arp_interval_seconds=float(raw.get("arp_interval_seconds", 60.0)),
             log_level=str(raw.get("log_level", "INFO")),
             gui=bool(raw.get("gui", True)),
+            key_scope=key_scope,
         )
         config.validate()
         return config
@@ -228,7 +259,8 @@ class AgentConfig:
     def to_dict(self) -> dict:
         return {
             "server_url": self.server_url,
-            "api_key": protect_api_key(self.api_key),
+            "api_key": protect_api_key(self.api_key, machine=self.key_scope == "machine"),
+            "key_scope": self.key_scope,
             "file_roots": [str(p) for p in self.file_roots],
             "allow_insecure_ws": self.allow_insecure_ws,
             "telemetry_interval_seconds": self.telemetry_interval_seconds,
@@ -254,4 +286,8 @@ class AgentConfig:
 
     def save(self, path: Path) -> None:
         path = Path(path)
-        write_private_text(path, json.dumps(self.to_dict(), indent=2) + "\n")
+        write_private_text(
+            path,
+            json.dumps(self.to_dict(), indent=2) + "\n",
+            machine=self.key_scope == "machine",
+        )

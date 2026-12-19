@@ -1,11 +1,17 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   KeyRound,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
+  RotateCcw,
   Search,
   Server,
+  Settings2,
+  ShieldCheck,
+  ShieldOff,
+  Square,
   Trash2,
 } from "lucide-react";
 import { api, errorText } from "../services/api";
@@ -26,14 +32,14 @@ import {
   Panel,
   statusTone,
 } from "../components/ui";
-import type { Device, DeviceKind, DeviceRegistration, RotatedKey } from "../types/api";
+import type { Device, DeviceKind, DeviceRegistration, RotatedKey, ServiceStatus } from "../types/api";
 
 type SecretReveal =
   | { kind: "registered"; payload: DeviceRegistration }
   | { kind: "rotated"; payload: RotatedKey };
 
 export function DevicesPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, canOperate } = useAuth();
   const { devices, loading, error, lastUpdated, refreshing, reload } = useDevices();
   const now = useNow(5000);
   const [search, setSearch] = useState("");
@@ -46,6 +52,8 @@ export function DevicesPage() {
   const [secret, setSecret] = useState<SecretReveal | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [serviceTarget, setServiceTarget] = useState<Device | null>(null);
+  const [configTarget, setConfigTarget] = useState<Device | null>(null);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -175,7 +183,7 @@ export function DevicesPage() {
                   <th>Host details</th>
                   <th>Last seen</th>
                   <th>Key prefix</th>
-                  {isAdmin && <th className="text-right">Actions</th>}
+                  {(isAdmin || canOperate) && <th className="text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -227,18 +235,63 @@ export function DevicesPage() {
                       <p className="text-[10px] text-slate-500">{formatDateTime(device.last_seen_at)}</p>
                     </td>
                     <td className="mono text-slate-400">{device.api_key_prefix}</td>
-                    {isAdmin && (
+                    {(isAdmin || canOperate) && (
                       <td>
                         <div className="flex flex-wrap justify-end gap-1">
-                          <button type="button" className="btn btn-ghost !px-2 !py-1" onClick={() => setRenameTarget(device)} title="Rename">
-                            <Pencil className="h-3.5 w-3.5" />
+                          {device.agent && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost !px-2 !py-1"
+                              onClick={() => setServiceTarget(device)}
+                              title="Windows Service control (start / stop / restart / disable / enable)"
+                            >
+                              <Power className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-ghost !px-2 !py-1"
+                            onClick={() => setConfigTarget(device)}
+                            title="Send remote configuration update"
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
                           </button>
-                          <button type="button" className="btn btn-ghost !px-2 !py-1" onClick={() => setRotateTarget(device)} title="Rotate key">
-                            <KeyRound className="h-3.5 w-3.5" />
-                          </button>
-                          <button type="button" className="btn btn-ghost !px-2 !py-1 text-rose-300 hover:text-rose-200" onClick={() => setDeleteTarget(device)} title="Delete device">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {isAdmin && (
+                            <>
+                              <button type="button" className="btn btn-ghost !px-2 !py-1" onClick={() => setRenameTarget(device)} title="Rename">
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button type="button" className="btn btn-ghost !px-2 !py-1" onClick={() => setRotateTarget(device)} title="Rotate key (revokes current socket)">
+                                <KeyRound className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost !px-2 !py-1"
+                                title={device.status === "disabled" ? "Enable device" : "Disable device and close its socket"}
+                                onClick={() => {
+                                  if (!window.confirm(
+                                    device.status === "disabled"
+                                      ? `Enable ${device.name}?`
+                                      : `Disable ${device.name}? Its live connection and active remote sessions will be closed.`,
+                                  )) return;
+                                  void run(async () => {
+                                    if (device.status === "disabled") await api.devices.enable(device.device_id);
+                                    else await api.devices.disable(device.device_id);
+                                    reload();
+                                  });
+                                }}
+                              >
+                                {device.status === "disabled" ? (
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ShieldOff className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button type="button" className="btn btn-ghost !px-2 !py-1 text-rose-300 hover:text-rose-200" onClick={() => setDeleteTarget(device)} title="Delete device">
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     )}
@@ -249,6 +302,14 @@ export function DevicesPage() {
           </div>
         )}
       </Panel>
+
+      <ServiceControlDialog
+        device={serviceTarget}
+        onClose={() => setServiceTarget(null)}
+        onChanged={reload}
+      />
+
+      <ConfigUpdateDialog device={configTarget} onClose={() => setConfigTarget(null)} />
 
       <RegisterDialog
         open={showRegister}
@@ -402,6 +463,274 @@ export function DevicesPage() {
         )}
       </Modal>
     </PageGrid>
+  );
+}
+
+function ServiceControlDialog({
+  device,
+  onClose,
+  onChanged,
+}: {
+  device: Device | null;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [status, setStatus] = useState<ServiceStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const agentId = device?.agent?.agent_id ?? null;
+
+  const loadStatus = useCallback(async () => {
+    if (!agentId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await api.devices.serviceAction(agentId, "status");
+      setStatus(response.result as ServiceStatus);
+    } catch (caught) {
+      setStatus(null);
+      setError(errorText(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, [agentId]);
+
+  useEffect(() => {
+    if (!device) return;
+    setMessage(null);
+    setError(null);
+    void loadStatus();
+  }, [device, loadStatus]);
+
+  const runAction = async (action: string) => {
+    if (!agentId) return;
+    setBusyAction(action);
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await api.devices.serviceAction(agentId, action);
+      const result = response.result as Record<string, unknown>;
+      const text =
+        typeof result.message === "string"
+          ? result.message
+          : typeof result.status === "string"
+            ? `Service status: ${result.status}`
+            : `${action} acknowledged`;
+      setMessage(text);
+      onChanged();
+      if (action === "stop" || action === "restart") {
+        window.setTimeout(() => void loadStatus(), 2500);
+      } else {
+        void loadStatus();
+      }
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const statusValue = typeof status?.status === "string" ? status.status : null;
+  const startType = typeof status?.start_type === "string" ? status["start_type"] : null;
+  const statusToneValue =
+    statusValue === "running" ? "emerald" : statusValue === "stopped" ? "slate" : statusValue ? "amber" : "slate";
+
+  return (
+    <Modal
+      open={device !== null}
+      title={`Windows Service — ${device?.name ?? ""}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Close
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => void loadStatus()} disabled={loading}>
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh status
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-xs text-slate-400">
+          These controls call the authenticated agent over its outbound WebSocket and manage the legitimate
+          <span className="font-semibold text-slate-200"> Sentinel-X Agent</span> Windows Service through <span className="mono">sc.exe</span>.
+          Stopping or restarting schedules the action immediately after the reply is delivered.
+        </p>
+        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={statusToneValue}>{loading && !status ? "checking…" : statusValue ?? "unknown"}</Badge>
+            {startType && <Badge tone="slate">start: {startType}</Badge>}
+            {typeof status?.display_name === "string" && (
+              <span className="text-[11px] text-slate-400">{status.display_name}</span>
+            )}
+          </div>
+          {typeof status?.service_name === "string" && (
+            <p className="mono mt-2 text-[11px] text-slate-500">{status.service_name}</p>
+          )}
+        </div>
+        {error && (
+          <InlineNotice tone="rose" title="Service request failed">
+            {error}
+          </InlineNotice>
+        )}
+        {message && (
+          <InlineNotice tone="emerald" title="Service request completed">
+            {message}
+          </InlineNotice>
+        )}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busyAction !== null}
+            onClick={() => void runAction("start")}
+          >
+            <Power className="h-3.5 w-3.5" /> {busyAction === "start" ? "Starting…" : "Start service"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busyAction !== null}
+            onClick={() => void runAction("stop")}
+          >
+            <Square className="h-3.5 w-3.5" /> {busyAction === "stop" ? "Stopping…" : "Stop service"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busyAction !== null}
+            onClick={() => void runAction("restart")}
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> {busyAction === "restart" ? "Restarting…" : "Restart service"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busyAction !== null}
+            onClick={() => void runAction(startType === "disabled" ? "enable" : "disable")}
+          >
+            {startType === "disabled" ? (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5" /> {busyAction === "enable" ? "Enabling…" : "Enable auto-start"}
+              </>
+            ) : (
+              <>
+                <ShieldOff className="h-3.5 w-3.5" /> {busyAction === "disable" ? "Disabling…" : "Disable auto-start"}
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ConfigUpdateDialog({
+  device,
+  onClose,
+}: {
+  device: Device | null;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [force, setForce] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!device) return;
+    setError(null);
+    setMessage(null);
+    setForce(false);
+    if (device.kind === "esp32" || device.kind === "virtual") {
+      setText('{\n  "telemetry_interval_s": 30,\n  "wifi_scan_interval_s": 60\n}');
+    } else {
+      setText('{\n  "telemetry_interval_seconds": 30\n}');
+    }
+  }, [device]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!device) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      setError("Configuration must be valid JSON.");
+      return;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+      setError("Configuration must be a non-empty JSON object.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await api.devices.updateConfig(
+        device.device_id,
+        parsed as Record<string, unknown>,
+        force,
+      );
+      setMessage(response.message || "Configuration update sent to device");
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={device !== null}
+      title={`Remote configuration — ${device?.name ?? ""}`}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Close
+          </button>
+          <button type="submit" form="remote-config-form" className="btn btn-primary" disabled={busy}>
+            <Settings2 className="h-3.5 w-3.5" /> {busy ? "Sending…" : "Send configuration"}
+          </button>
+        </>
+      }
+    >
+      <form id="remote-config-form" className="space-y-3" onSubmit={submit}>
+        <p className="text-xs text-slate-400">
+          The update is pushed over the device&apos;s authenticated WebSocket and acknowledged by the device.
+          {device?.kind === "agent"
+            ? " Allowed agent keys: telemetry_interval_seconds, arp_interval_seconds, heartbeat_seconds, consent_mode, screen_fps, screen_quality, screen_monitor, log_level."
+            : " Allowed sensor keys: telemetry_interval_s, wifi_scan_interval_s, ble_scan_interval_s, ble_scan_window_s, ble_enabled, wifi_ssid, wifi_password."}
+        </p>
+        <textarea
+          className="input mono min-h-[160px]"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          spellCheck={false}
+          aria-label="Configuration JSON"
+        />
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <input type="checkbox" checked={force} onChange={(event) => setForce(event.target.checked)} />
+          Force update (apply even if the device considers the change disruptive)
+        </label>
+        {error && (
+          <InlineNotice tone="rose" title="Configuration failed">
+            {error}
+          </InlineNotice>
+        )}
+        {message && (
+          <InlineNotice tone="emerald" title="Configuration sent">
+            {message}
+          </InlineNotice>
+        )}
+      </form>
+    </Modal>
   );
 }
 

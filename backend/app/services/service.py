@@ -1,158 +1,128 @@
-"""Backend services for Sentinel-X Agent Windows Service control.
+"""Optional host-local Windows Service helpers for the backend process.
 
-Provides synchronous and async-compatible interfaces for Windows Service operations.
-These wrappers delegate to the sentinel-agent service module when available.
+In the normal deployment the Windows Service runs on the Windows agent host and
+is controlled through the authenticated agent RPC endpoint
+``POST /api/agents/{agent_id}/service/{action}``. The functions here are kept
+for a backend running directly on Windows and delegate to the agent's
+``sentinel_agent.service`` module when it is importable.
 """
 
-import asyncio
-import logging
-from typing import Any
+from __future__ import annotations
 
-from app.core.errors import AppError
+import importlib.util
+import logging
+import sys
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger("backend.service")
 
-# Track if the windows-agent service module is available
-_svc_available: bool = False
+_module: Any = None
 _svc_error: str | None = None
+_initialised = False
 
 
-def _init() -> None:
-    global _svc_available, _svc_error
-    if _svc_available is not None:
-        return
+def _load_module() -> Any:
+    global _module, _svc_error, _initialised
+    if _initialised:
+        return _module
+    _initialised = True
+    if sys.platform != "win32":
+        _svc_error = "Windows service control is only available on Windows"
+        return None
     try:
-        # Add the windows-agent directory to the path
-        import sys
-        wa_path = Path(__file__).parent.parent.parent / "windows-agent" / "sentinel_agent"
-        if str(wa_path) not in sys.path:
-            sys.path.insert(0, str(wa_path))
-        from service import install, uninstall, start_service, stop_service, restart_service, get_status  # type: ignore
-        # Test that the functions work
-        install()
-        uninstall()
-        _svc_available = True
-    except Exception as e:
-        _svc_available = False
-        _svc_error = str(e)
-        logger.debug("Windows service module not available: %s", e)
-
-
-_init()
+        agent_root = Path(__file__).resolve().parents[3] / "windows-agent"
+        module_path = agent_root / "sentinel_agent" / "service.py"
+        if not module_path.exists():
+            raise FileNotFoundError(str(module_path))
+        spec = importlib.util.spec_from_file_location("_sentinel_agent_service", module_path)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load sentinel_agent.service")
+        module = importlib.util.module_from_spec(spec)
+        # sentinel_agent.service uses absolute imports from the package.
+        if str(agent_root) not in sys.path:
+            sys.path.insert(0, str(agent_root))
+        spec.loader.exec_module(module)
+        _module = module
+        _svc_error = None
+    except Exception as exc:  # pragma: no cover - platform dependent
+        _module = None
+        _svc_error = str(exc)
+        logger.debug("Windows service module not available: %s", exc)
+    return _module
 
 
 def is_available() -> bool:
-    """Check if the Windows service module is available."""
-    return _svc_available
+    return _load_module() is not None
 
 
 def get_error() -> str | None:
-    """Get the error message if the service module is not available."""
+    _load_module()
     return _svc_error
 
 
-async def install_async() -> dict[str, Any]:
-    """Async version: Install the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = await asyncio.to_thread(lambda: install())
-    return {"ok": success, "message": message}
-
-
-async def uninstall_async() -> dict[str, Any]:
-    """Async version: Uninstall the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = await asyncio.to_thread(lambda: uninstall())
-    return {"ok": success, "message": message}
-
-
-async def start_service_async() -> dict[str, Any]:
-    """Async version: Start the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = await asyncio.to_thread(lambda: start_service())
-    return {"ok": success, "message": message}
-
-
-async def stop_service_async() -> dict[str, Any]:
-    """Async version: Stop the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = await asyncio.to_thread(lambda: stop_service())
-    return {"ok": success, "message": message}
-
-
-async def restart_service_async() -> dict[str, Any]:
-    """Async version: Restart the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = await asyncio.to_thread(lambda: restart_service())
-    return {"ok": success, "message": message}
-
-
-async def get_status_async() -> dict[str, Any]:
-    """Async version: Get the Sentinel-X Agent Windows Service status."""
-    if not _svc_available:
+def _call(name: str) -> dict[str, Any]:
+    module = _load_module()
+    if module is None:
         return {
             "ok": False,
             "error": _svc_error or "Service module not available",
             "status": "not_supported_on_this_platform",
         }
-    status = await asyncio.to_thread(lambda: get_status())
-    return {"ok": True, "status": status}
-
-
-# Synchronous versions for direct use
+    try:
+        result = getattr(module, name)()
+    except Exception as exc:  # pragma: no cover - platform dependent
+        return {"ok": False, "error": str(exc)}
+    if isinstance(result, tuple) and len(result) == 2:
+        return {"ok": bool(result[0]), "message": result[1]}
+    if isinstance(result, dict):
+        return {"ok": True, "status": result}
+    return {"ok": True, "status": result}
 
 
 def install_sync() -> dict[str, Any]:
-    """Sync version: Install the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = install()
-    return {"ok": success, "message": message}
+    return _call("install")
 
 
 def uninstall_sync() -> dict[str, Any]:
-    """Sync version: Uninstall the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = uninstall()
-    return {"ok": success, "message": message}
+    return _call("uninstall")
 
 
 def start_service_sync() -> dict[str, Any]:
-    """Sync version: Start the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = start_service()
-    return {"ok": success, "message": message}
+    return _call("start_service")
 
 
 def stop_service_sync() -> dict[str, Any]:
-    """Sync version: Stop the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = stop_service()
-    return {"ok": success, "message": message}
+    return _call("stop_service")
 
 
 def restart_service_sync() -> dict[str, Any]:
-    """Sync version: Restart the Sentinel-X Agent Windows Service."""
-    if not _svc_available:
-        return {"ok": False, "error": _svc_error or "Service module not available", "status": "not_available"}
-    success, message = restart_service()
-    return {"ok": success, "message": message}
+    return _call("restart_service")
 
 
 def get_status_sync() -> dict[str, Any]:
-    """Sync version: Get the Sentinel-X Agent Windows Service status."""
-    if not _svc_available:
-        return {
-            "ok": False,
-            "error": _svc_error or "Service module not available",
-            "status": "not_supported_on_this_platform",
-        }
-    status = get_status()
-    return {"ok": True, "status": status}
+    return _call("get_status")
+
+
+async def install_async() -> dict[str, Any]:
+    return install_sync()
+
+
+async def uninstall_async() -> dict[str, Any]:
+    return uninstall_sync()
+
+
+async def start_service_async() -> dict[str, Any]:
+    return start_service_sync()
+
+
+async def stop_service_async() -> dict[str, Any]:
+    return stop_service_sync()
+
+
+async def restart_service_async() -> dict[str, Any]:
+    return restart_service_sync()
+
+
+async def get_status_async() -> dict[str, Any]:
+    return get_status_sync()

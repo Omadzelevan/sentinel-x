@@ -1,17 +1,33 @@
+; SENTINEL X Agent installer (Inno Setup 6/7)
+;
+; Installs the Windows Agent, optionally registers it as the legitimate
+; "Sentinel-X Agent" Windows Service (service key SentinelXAgent), offers an
+; explicit opt-in for automatic start at boot, and writes DPAPI-protected
+; configuration. No stealth, no hidden persistence, no Defender/AV tampering.
+;
+; Config locations:
+;   Service (SYSTEM): %ProgramData%\SentinelX\agent.json  - machine-scope DPAPI
+;   Interactive user: %LOCALAPPDATA%\SentinelX\agent.json - user-scope DPAPI
+; Existing configuration is preserved on upgrade unless the operator chooses
+; to replace it.
+
 #define MyAppName "SENTINEL X Agent"
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "SENTINEL X"
 #define MyAppExeName "SentinelXAgent.exe"
+#define ServiceKey "SentinelXAgent"
+#define ServiceDisplayName "Sentinel-X Agent"
 
 [Setup]
 AppId={{D767EF6B-4D94-4925-9512-6E18C50A1741}
 AppName={#MyAppName}
-AppVersion={#MyAppPublisher}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
 SetupIconFile=assets\sentinel_x.ico
-DefaultDirName={localappdata}\Programs\SENTINEL X
+DefaultDirName={autopf}\SENTINEL X
 DefaultGroupName=SENTINEL X
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
@@ -20,44 +36,51 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+RestartApplications=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=0.4.0.0
+UninstallDisplayName={#MyAppName}
+VersionInfoVersion=1.1.0.0
 VersionInfoProductName=SENTINEL X Agent
 VersionInfoCompany=SENTINEL X
 VersionInfoDescription=SENTINEL X Windows Agent installer
-PrivilegesRequired=lowest
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
-Name: "installservice"; Description: "Install Sentinel-X Agent as a Windows Service"; GroupDescription: "Service installation:"; Flags: unchecked Checked
+Name: "installservice"; Description: "Install {#ServiceDisplayName} as a Windows Service (visible in Services and Task Manager)"; GroupDescription: "Windows Service:"
+Name: "autostart"; Description: "Start the service automatically at Windows boot (recommended for continuous protection)"; GroupDescription: "Windows Service:"; Flags: unchecked
+Name: "startservice"; Description: "Start the service now after installation"; GroupDescription: "Windows Service:"
+Name: "launchtray"; Description: "Launch the interactive Agent window now"; GroupDescription: "After installation:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\SentinelXAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\SENTINEL X\SENTINEL X Agent"; Filename: "{app}\{#MyAppExeName}"; Parameters: "run"
+Name: "{autoprograms}\SENTINEL X\SENTINEL X Agent"; Filename: "{app}\{#MyAppExeName}"; Parameters: "run"; Comment: "Interactive Sentinel-X Agent status window (per-user config)"
 Name: "{autodesktop}\SENTINEL X Agent"; Filename: "{app}\{#MyAppExeName}"; Parameters: "run"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "run"; Description: "Launch SENTINEL X Agent now"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\{#MyAppExeName}"; Parameters: "run"; Description: "Launch SENTINEL X Agent now"; Flags: postinstall nowait skipifsilent unchecked; Tasks: launchtray
 
 [UninstallDelete]
-; Configuration and user share data live outside {app} and are preserved by default.
+; Configuration lives outside {app} and is removed only with explicit consent.
 
 [Code]
 var
   BackendPage: TInputQueryWizardPage;
   SharePage: TInputDirWizardPage;
-  ServicePage: TInputQueryWizardPage;
-  ConfigPath: String;
-  TempConfigPath: String;
+  UserConfigPath: String;
+  ServiceConfigPath: String;
   SharePath: String;
   KeepExistingConfig: Boolean;
   ReplaceExistingConfig: Boolean;
+  ExistingConfigChecked: Boolean;
   RemoveConfigOnUninstall: Boolean;
-  InstallService: Boolean;
-  ServiceManualStart: Boolean;
   RemoveServiceOnUninstall: Boolean;
+
+function Quote(const Value: String): String;
+begin
+  Result := '"' + Value + '"';
+end;
 
 function JsonEscape(const Value: String): String;
 var
@@ -157,42 +180,127 @@ begin
   Result := True;
 end;
 
-procedure InitializeWizard;
-var
-  ServiceStatePage: TWizardPage;
+function UsesServiceConfig(): Boolean;
 begin
-  ConfigPath := ExpandConstant('{localappdata}\SentinelX\agent.json');
+  Result := WizardIsTaskSelected('installservice');
+end;
+
+function ApplyUserAcl(const TargetPath: String): Boolean;
+var
+  ExitCode: Integer;
+  Params, Principal: String;
+begin
+  Principal := Trim(GetEnv('USERDOMAIN'));
+  if Principal <> '' then Principal := Principal + '\';
+  Principal := Principal + Trim(GetEnv('USERNAME'));
+  Params := Quote(TargetPath) + ' /inheritance:r /grant:r "' + Principal + ':(OI)(CI)F"' +
+    ' "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"';
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function ApplyMachineAcl(const TargetPath: String): Boolean;
+var
+  ExitCode: Integer;
+  Params: String;
+begin
+  Params := Quote(TargetPath) + ' /inheritance:r' +
+    ' /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"';
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function BuildConfigJson(const BackendUrl, ApiKey, RootPath: String;
+  MachineScope: Boolean): String;
+var
+  ScopeText, GuiText: String;
+begin
+  if MachineScope then begin
+    ScopeText := 'machine';
+    GuiText := 'false';
+  end else begin
+    ScopeText := 'user';
+    GuiText := 'true';
+  end;
+  Result := '{' + #13#10 +
+    '  "server_url": "' + JsonEscape(BackendUrl) + '",' + #13#10 +
+    '  "api_key": "' + JsonEscape(ApiKey) + '",' + #13#10 +
+    '  "file_roots": ["' + JsonEscape(RootPath) + '"],' + #13#10 +
+    '  "allow_insecure_ws": false,' + #13#10 +
+    '  "consent_mode": "prompt",' + #13#10 +
+    '  "gui": ' + GuiText + ',' + #13#10 +
+    '  "key_scope": "' + ScopeText + '"' + #13#10 + '}' + #13#10;
+end;
+
+procedure WriteProtectedConfig(const TargetPath, BackendUrl, ApiKey, RootPath: String;
+  MachineScope: Boolean);
+var
+  Dir, TempPath, Params, ConfigJson: String;
+  ExitCode: Integer;
+begin
+  Dir := ExtractFileDir(TargetPath);
+  if not ForceDirectories(Dir) then
+    RaiseException('Could not create configuration directory: ' + Dir);
+
+  if MachineScope then begin
+    if not ApplyMachineAcl(Dir) then
+      RaiseException('Could not protect the service configuration directory with Windows ACLs.');
+  end else begin
+    if not ApplyUserAcl(Dir) then
+      RaiseException('Could not protect the user configuration directory with Windows ACLs.');
+  end;
+
+  ConfigJson := BuildConfigJson(BackendUrl, ApiKey, RootPath, MachineScope);
+  TempPath := TargetPath + '.new';
+  if FileExists(TempPath) then DeleteFile(TempPath);
+  if not SaveStringToFile(TempPath, Utf8Encode(ConfigJson), False) then
+    RaiseException('Could not write the Agent configuration.');
+
+  Params := 'protect-config --config ' + Quote(TempPath);
+  if MachineScope then Params := Params + ' --machine';
+  if not Exec(ExpandConstant('{app}\{#MyAppExeName}'), Params, '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
+    DeleteFile(TempPath);
+    RaiseException('Could not protect the Agent key with Windows DPAPI. No credential file was kept.');
+  end;
+
+  if MachineScope then begin
+    if not ApplyMachineAcl(Dir) then begin
+      DeleteFile(TempPath);
+      RaiseException('Could not finalize service configuration directory ACLs.');
+    end;
+  end;
+
+  if FileExists(TargetPath) and not DeleteFile(TargetPath) then begin
+    DeleteFile(TempPath);
+    RaiseException('Could not replace the existing Agent configuration: ' + TargetPath);
+  end;
+  if not RenameFile(TempPath, TargetPath) then begin
+    DeleteFile(TempPath);
+    RaiseException('Could not activate the protected Agent configuration.');
+  end;
+end;
+
+procedure InitializeWizard;
+begin
+  UserConfigPath := ExpandConstant('{localappdata}\SentinelX\agent.json');
+  ServiceConfigPath := ExpandConstant('{commonappdata}\SentinelX\agent.json');
   KeepExistingConfig := False;
   ReplaceExistingConfig := False;
-  InstallService := False;
-  ServiceManualStart := False;
+  ExistingConfigChecked := False;
+  RemoveConfigOnUninstall := False;
+  RemoveServiceOnUninstall := False;
 
-  // Backend connection page
-  BackendPage := CreateInputQueryPage(wpSelectDir,
+  BackendPage := CreateInputQueryPage(wpSelectTasks,
     'Backend connection', 'Connect this Agent to SENTINEL X',
-    'Enter the secure backend URL and the one-time Agent key created in the existing dashboard. The WebSocket endpoint is derived as /ws/agent.');
+    'Enter the secure HTTPS/WSS backend URL and the one-time Agent key created in the dashboard. The installer derives /ws/agent automatically. TLS certificate verification always stays enabled.');
   BackendPage.Add('Backend base URL (https:// or wss://):', False);
   BackendPage.Add('One-time Agent key (sxk_...):', True);
   BackendPage.Values[0] := 'https://';
 
-  // Service installation page
-  ServiceStatePage := CreateInputQueryPage(wpSelectDir,
-    'Service installation', 'Sentinel-X Agent Service',
-    'Choose whether to install the agent as a Windows Service that starts automatically when Windows boots.');
-
-  ServicePage.Add('Install as Windows Service:',
-    False);
-  ServicePage.Values[0] := 'no';
-  if NOT IS_MINIMAL then begin
-    // Show checkbox only if not minimal
-  end;
-  ServicePage.Add('Start automatically at Windows startup:',
-    True);
-  ServicePage.Values[1] := 'yes';
-
-  // File access folder page
-  SharePage := CreateInputDirPage(BackendPage.ID, 'File access folder', 'Restrict Agent file operations',
-    'Select a dedicated subfolder in your Windows profile. The Agent can access files inside this folder only, and sessions still require local consent.',
+  SharePage := CreateInputDirPage(BackendPage.ID,
+    'File access folder', 'Restrict Agent file operations',
+    'Choose a dedicated folder for consented remote file operations. The Agent can only access files inside this folder, and every remote session still requires on-host consent.',
     False, 'SentinelXShare');
   SharePage.Add('Dedicated file sharing folder:');
   SharePage.Values[0] := ExpandConstant('{userprofile}\SentinelXShare');
@@ -200,47 +308,36 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  BackendUrl, ApiKey, RootPath, ServiceChoice, StartChoice: String;
+  BackendUrl, ApiKey, RootPath: String;
+  RelevantConfig: String;
 begin
   Result := True;
   if CurPageID = BackendPage.ID then begin
-    if FileExists(ConfigPath) and not KeepExistingConfig and not ReplaceExistingConfig then begin
-      if MsgBox('An Agent configuration already exists. Replace its saved backend key and settings? Choose No to keep the current configuration.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-        ReplaceExistingConfig := True
-      else begin
+    if UsesServiceConfig() then RelevantConfig := ServiceConfigPath else RelevantConfig := UserConfigPath;
+    if FileExists(RelevantConfig) and not ExistingConfigChecked and not KeepExistingConfig and not ReplaceExistingConfig then begin
+      ExistingConfigChecked := True;
+      if MsgBox('An existing Agent configuration was found at:' + #13#10 + RelevantConfig + #13#10#13#10 +
+        'Keep the existing backend URL and key? Choose No to replace it with the values entered here.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then begin
         KeepExistingConfig := True;
         exit;
-      end;
+      end else
+        ReplaceExistingConfig := True;
     end;
     if KeepExistingConfig then exit;
+
     BackendUrl := Trim(BackendPage.Values[0]);
     ApiKey := Trim(BackendPage.Values[1]);
     if not IsBackendUrlValid(BackendUrl) then begin
-      MsgBox('Enter a valid https:// or wss:// URL with a host and optional valid port. Credentials and query parameters are not allowed.', mbError, MB_OK);
+      MsgBox('Enter a valid https:// or wss:// URL with a host and an optional valid port. Credentials, query parameters and fragments are not allowed.',
+        mbError, MB_OK);
       Result := False;
       exit;
     end;
     if not IsAgentKeyValid(ApiKey) then begin
-      MsgBox('Enter the one-time Agent key generated by the existing backend.', mbError, MB_OK);
+      MsgBox('Enter the one-time Agent key generated by the backend (sxk_<12 hex>_<token>).', mbError, MB_OK);
       Result := False;
       exit;
-    end;
-  end else if CurPageID = ServicePage.ID then begin
-    ServiceChoice := Trim(ServicePage.Values[0]);
-    StartChoice := Trim(ServicePage.Values[1]);
-    
-    if ServiceChoice = 'yes' then begin
-      InstallService := True;
-      // If service is installed, we can set startup type
-      if StartChoice = 'yes' then begin
-        ServiceManualStart := False; // Automatic startup
-      end else begin
-        ServiceManualStart := True; // Manual startup
-      end;
-    end else begin
-      InstallService := False;
-      ServiceManualStart := True;
     end;
   end else if CurPageID = SharePage.ID then begin
     RootPath := Trim(SharePage.Values[0]);
@@ -250,169 +347,150 @@ begin
       exit;
     end;
     if (Pos('"', RootPath) > 0) or (Pos(#13, RootPath) > 0) or (Pos(#10, RootPath) > 0) or
-       (Pos('..\\', RootPath) > 0) or (Pos('..\', RootPath) > 0) then begin
+       (Pos('..\', RootPath) > 0) then begin
       MsgBox('The sharing folder path contains unsupported characters.', mbError, MB_OK);
       Result := False;
       exit;
     end;
     SharePath := RemoveBackslashUnlessRoot(RootPath);
-    if (Length(SharePath) <= Length(ExpandConstant('{userprofile}') + '\')) or
-       (CompareText(Copy(SharePath, 1, Length(ExpandConstant('{userprofile}') + '\')),
-        ExpandConstant('{userprofile}') + '\') <> 0) then begin
-      MsgBox('Choose a dedicated subfolder under your Windows user profile, not a whole drive or profile root.', mbError, MB_OK);
+    if not ForceDirectories(SharePath) then begin
+      MsgBox('Could not create the selected file sharing folder.', mbError, MB_OK);
       Result := False;
       exit;
     end;
   end;
 end;
 
-function ApplyPrivateAcl(const TargetPath: String; IsDirectory: Boolean): Boolean;
+function ServiceExists(): Boolean;
 var
   ExitCode: Integer;
-  GrantFlags: String;
-  Params: String;
-  Principal: String;
 begin
-  if IsDirectory then GrantFlags := '(OI)(CI)F' else GrantFlags := 'F';
-  Principal := Trim(GetEnv('USERDOMAIN'));
-  if Principal <> '' then Principal := Principal + '\';
-  Principal := Principal + GetUserNameString;
-  Params := '"' + TargetPath + '" /inheritance:r /grant:r "' + Principal + ':' + GrantFlags +
-    '" "*S-1-5-18:' + GrantFlags + '" "*S-1-5-32-544:' + GrantFlags + '"';
-  Result := Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  Result := Exec(ExpandConstant('{sys}\sc.exe'), 'query {#ServiceKey}', '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
 end;
 
-procedure InstallServiceButtonClick(CurPageID: Integer; var Cancel: Boolean);
+function ServiceIsRunning(): Boolean;
 var
-  Success: Boolean;
-  Msg: String;
-begin
-  // Install the Windows service
-  // We'll do this in CurStepChanged after config is saved
-end;
-
-procedure ApplyServiceSettings;
-var
-  ConfigJson: String;
   ExitCode: Integer;
-  Success: Boolean;
-  ServiceChoice, StartChoice: String;
-  ConfigPath: String;
-  TempConfigPath: String;
 begin
-  ServiceChoice := 'yes'; // Determined by user choice in wizard
-  StartChoice := 'yes'; // Determined by user choice in wizard
-  
-  ConfigPath := ExpandConstant('{localappdata}\SentinelX\agent.json');
-  
-  if InstallService then begin
-    // Ensure config directory exists
-    if not ForceDirectories(ExtractFileDir(ConfigPath)) then
-      RaiseException('Could not create the protected configuration directory.');
-    
-    ConfigJson := '{' + #13#10 +
-      '  "server_url": "' + JsonEscape(BackendPage.Values[0]) + '",' + #13#10 +
-      '  "api_key": "' + JsonEscape(BackendPage.Values[1]) + '",' + #13#10 +
-      '  "file_roots": ["' + JsonEscape(SharePath) + '"],' + #13#10 +
-      '  "allow_insecure_ws": false,' + #13#10 +
-      '  "consent_mode": "prompt",' + #13#10 +
-      '  "gui": true' + #13#10 + '}' + #13#10;
-    
-    TempConfigPath := ConfigPath + '.new';
-    
-    if not SaveStringToFile(TempConfigPath, Utf8Encode(ConfigJson), False) then
-      RaiseException('Could not write the Agent configuration.');
-    
-    if not ApplyPrivateAcl(ExtractFileDir(ConfigPath), True) then
-      RaiseException('Could not protect the Agent configuration directory with Windows ACLs.');
-    
-    // Encrypt the API key with Windows DPAPI
-    if not Exec(ExpandConstant('{app}\{#MyAppExeName}'),
-      'protect-config --config "' + TempConfigPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
-      DeleteFile(TempConfigPath);
-      RaiseException('Could not encrypt the Agent key with current-user Windows DPAPI. No credential file was kept.');
-    end;
-    
-    if FileExists(ConfigPath) and not DeleteFile(ConfigPath) then begin
-      DeleteFile(TempConfigPath);
-      RaiseException('Could not replace the existing Agent configuration.');
-    end;
-    if not RenameFile(TempConfigPath, ConfigPath) then begin
-      DeleteFile(TempConfigPath);
-      RaiseException('Could not activate the protected Agent configuration.');
-    end;
-    
-    // Install the Windows service
-    Success := Exec('sc', 'create "SentinelXAgent" binPath="{app}\{#MyAppExeName}" start= "auto" displayname="Sentinel-X Agent" depend= ""', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
-    
-    if ExitCode <> 0 then begin
-      // Try using the Python service wrapper
-      // The installer would need to call the Python service module
-      logger('Service installation via sc failed, will rely on runtime service management');
-    end;
-    
-    // If manual start, we need to also handle that
-    if ServiceManualStart then begin
-      // Service will start on first run or via dashboard
+  // Use Get-Service rather than parsing sc.exe text, which is localized.
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "if ((Get-Service -Name ''{#ServiceKey}'' -ErrorAction SilentlyContinue).Status -eq ''Running'') { exit 0 } else { exit 1 }"',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+procedure StopAgentService();
+var
+  I, ExitCode: Integer;
+begin
+  if not ServiceExists() then exit;
+  if not ServiceIsRunning() then exit;
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceKey}', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  for I := 1 to 30 do begin
+    if not ServiceIsRunning() then exit;
+    Sleep(1000);
+  end;
+end;
+
+function InstallOrUpdateService(const StartKind: String): Boolean;
+var
+  AppPath, QuotedBin, StartArgs, Params: String;
+  ExitCode: Integer;
+begin
+  AppPath := ExpandConstant('{app}\{#MyAppExeName}');
+  QuotedBin := '\"' + AppPath + '\" service --config \"' + ServiceConfigPath + '\"';
+  if StartKind = 'auto' then StartArgs := 'auto' else StartArgs := 'demand';
+
+  if ServiceExists() then begin
+    StopAgentService();
+    Params := 'config {#ServiceKey} binPath= "' + QuotedBin + '" start= ' + StartArgs +
+      ' DisplayName= "{#ServiceDisplayName}"';
+    Result := Exec(ExpandConstant('{sys}\sc.exe'), Params, '', SW_HIDE,
+      ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  end else begin
+    Params := 'create {#ServiceKey} binPath= "' + QuotedBin + '" start= ' + StartArgs +
+      ' DisplayName= "{#ServiceDisplayName}"';
+    Result := Exec(ExpandConstant('{sys}\sc.exe'), Params, '', SW_HIDE,
+      ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  end;
+  if not Result then exit;
+
+  Exec(ExpandConstant('{sys}\sc.exe'),
+    'description {#ServiceKey} "SENTINEL X Cybersecurity Monitoring & Defense Platform - Windows Agent (legitimate background service, visible in Services and Task Manager)"',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Exec(ExpandConstant('{sys}\sc.exe'),
+    'failure {#ServiceKey} reset= 86400 actions= restart/5000/restart/15000/restart/60000',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'failureflag {#ServiceKey} 1', '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode);
+end;
+
+function StartAgentService(): Boolean;
+var
+  I, ExitCode: Integer;
+begin
+  Result := ServiceIsRunning();
+  if Result then exit;
+  Exec(ExpandConstant('{sys}\sc.exe'), 'start {#ServiceKey}', '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode);
+  for I := 1 to 30 do begin
+    Sleep(500);
+    if ServiceIsRunning() then begin
+      Result := True;
+      exit;
     end;
   end;
+  Result := False;
+end;
+
+procedure RemoveAgentService();
+var
+  ExitCode: Integer;
+begin
+  if not ServiceExists() then exit;
+  StopAgentService();
+  Exec(ExpandConstant('{sys}\sc.exe'), 'delete {#ServiceKey}', '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  // Stop an existing service so its executable and configuration can be updated
+  // during an upgrade. The service is re-registered after files are copied.
+  if ServiceExists() then
+    StopAgentService();
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  BackendUrl, ApiKey, ConfigJson: String;
-  ExitCode: Integer;
+  BackendUrl, ApiKey, StartKind: String;
 begin
-  if (CurStep = ssPostInstall) and not KeepExistingConfig then begin
+  if CurStep = ssPostInstall then begin
     BackendUrl := Trim(BackendPage.Values[0]);
     ApiKey := Trim(BackendPage.Values[1]);
-    
-    // Save the agent configuration
-    TempConfigPath := ConfigPath + '.new';
-    if not ForceDirectories(ExtractFileDir(ConfigPath)) then
-      RaiseException('Could not create the protected configuration directory.');
-    if not ForceDirectories(SharePath) then
-      RaiseException('Could not create the selected file sharing folder.');
-    
-    ConfigJson := '{' + #13#10 +
-      '  "server_url": "' + JsonEscape(BackendUrl) + '",' + #13#10 +
-      '  "api_key": "' + JsonEscape(ApiKey) + '",' + #13#10 +
-      '  "file_roots": ["' + JsonEscape(SharePath) + '"],' + #13#10 +
-      '  "allow_insecure_ws": false,' + #13#10 +
-      '  "consent_mode": "prompt",' + #13#10 +
-      '  "gui": true' + #13#10 + '}' + #13#10;
-    
-    if not SaveStringToFile(TempConfigPath, Utf8Encode(ConfigJson), False) then
-      RaiseException('Could not write the Agent configuration.');
-    if not ApplyPrivateAcl(ExtractFileDir(ConfigPath), True) then
-      RaiseException('Could not protect the Agent configuration directory with Windows ACLs.');
-    
-    if not Exec(ExpandConstant('{app}\{#MyAppExeName}'),
-      'protect-config --config "' + TempConfigPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
-      DeleteFile(TempConfigPath);
-      RaiseException('Could not encrypt the Agent key with current-user Windows DPAPI. No credential file was kept.');
+
+    if not KeepExistingConfig then begin
+      // Per-user interactive configuration (used by the visible Agent window).
+      WriteProtectedConfig(UserConfigPath, BackendUrl, ApiKey, SharePath, False);
+      if UsesServiceConfig() then
+        // Machine-scope service configuration under ProgramData for SYSTEM.
+        WriteProtectedConfig(ServiceConfigPath, BackendUrl, ApiKey, SharePath, True);
     end;
-    if FileExists(ConfigPath) and not DeleteFile(ConfigPath) then begin
-      DeleteFile(TempConfigPath);
-      RaiseException('Could not replace the existing Agent configuration.');
-    end;
-    if not RenameFile(TempConfigPath, ConfigPath) then begin
-      DeleteFile(TempConfigPath);
-      RaiseException('Could not activate the protected Agent configuration.');
-    end;
-    
-    // Handle service installation
-    if InstallService then begin
-      // The service was already configured with start type during sc create
-      // But we need to ensure it's properly set up
-      if ServiceManualStart then begin
-        // Service installed but set to manual start - user will start it from dashboard or services.msc
-        // No automatic action needed
-      end else begin
-        // Automatic start - already set via start=auto in sc create
-        // Try to start the service
-        Exec('sc', 'start "SentinelXAgent"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+
+    if UsesServiceConfig() then begin
+      if WizardIsTaskSelected('autostart') then StartKind := 'auto' else StartKind := 'demand';
+      if not InstallOrUpdateService(StartKind) then
+        MsgBox('The Windows Service could not be registered. Open an elevated Command Prompt and check sc.exe, then re-run setup or configure the service from the dashboard.',
+          mbError, MB_OK)
+      else if (StartKind = 'auto') or WizardIsTaskSelected('startservice') then begin
+        if not StartAgentService() then
+          MsgBox('The service was registered but did not report Running within 15 seconds. Check Services (services.msc) for "Sentinel-X Agent" and the Windows Event Log, or start it from the dashboard.',
+            mbError, MB_OK);
       end;
+    end else begin
+      // Service not selected: remove an older service installation from a previous version.
+      RemoveAgentService();
     end;
   end;
 end;
@@ -420,38 +498,35 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := True;
-  ConfigPath := ExpandConstant('{localappdata}\SentinelX\agent.json');
+  UserConfigPath := ExpandConstant('{localappdata}\SentinelX\agent.json');
+  ServiceConfigPath := ExpandConstant('{commonappdata}\SentinelX\agent.json');
+  RemoveServiceOnUninstall := False;
   RemoveConfigOnUninstall := False;
-  if FileExists(ConfigPath) then
-    RemoveConfigOnUninstall := MsgBox('Remove the saved backend configuration and device key? Choose No to keep them for a later reinstall.',
+
+  if ServiceExists() then
+    RemoveServiceOnUninstall := MsgBox(
+      'Stop and remove the Sentinel-X Agent Windows Service?' + #13#10#13#10 +
+      'Choose Yes to remove the service from Windows. Choose No to leave it registered.',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES;
+
+  if FileExists(UserConfigPath) or FileExists(ServiceConfigPath) then
+    RemoveConfigOnUninstall := MsgBox(
+      'Remove the saved Agent configuration and device key?' + #13#10#13#10 +
+      'Choose No to keep them for a later reinstall or upgrade.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and RemoveConfigOnUninstall and FileExists(ConfigPath) then begin
-    DeleteFile(ConfigPath);
-    RemoveDir(ExtractFileDir(ConfigPath));
+  if CurUninstallStep = usUninstall then begin
+    if RemoveServiceOnUninstall then
+      RemoveAgentService();
+  end else if CurUninstallStep = usPostUninstall then begin
+    if RemoveConfigOnUninstall then begin
+      if FileExists(UserConfigPath) then DeleteFile(UserConfigPath);
+      if FileExists(ServiceConfigPath) then DeleteFile(ServiceConfigPath);
+      RemoveDir(ExtractFileDir(UserConfigPath));
+      RemoveDir(ExtractFileDir(ServiceConfigPath));
+    end;
   end;
 end;
-
-procedure RemoveServiceOnUninstall;
-var
-  ExitCode: Integer;
-begin
-  // Remove the Windows service if it exists
-  if Exec('sc', 'delete "SentinelXAgent"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
-    logger('Sentinel-X Agent service removed successfully');
-  end else begin
-    // Service might not exist, that's ok
-    logger('Sentinel-X Agent service delete returned non-zero, checking if it exists...');
-  end;
-end;
-
-begin
-  // During uninstall, check if we should remove the service
-  if (MsgBox('Remove the Sentinel-X Agent Windows Service? Choosing Yes will remove the service from Windows.',
-    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then begin
-    RemoveServiceOnUninstall;
-  end;
-end.

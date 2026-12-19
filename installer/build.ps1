@@ -62,6 +62,15 @@ if (Test-Path -LiteralPath $AppExe) { Remove-Item -LiteralPath $AppExe -Force }
     --icon (Join-Path $InstallerDir 'assets\sentinel_x.ico') `
     --paths (Join-Path $ProjectRoot 'windows-agent') `
     --hidden-import sentinel_agent.ui `
+    --hidden-import sentinel_agent.service `
+    --hidden-import sentinel_agent.rpc `
+    --hidden-import servicemanager `
+    --hidden-import win32service `
+    --hidden-import win32serviceutil `
+    --hidden-import win32event `
+    --hidden-import win32api `
+    --hidden-import win32con `
+    --hidden-import win32timezone `
     --collect-all mss --collect-all PIL `
     --distpath (Join-Path $ProjectRoot 'dist') `
     --workpath $SpecDir --specpath $InstallerDir `

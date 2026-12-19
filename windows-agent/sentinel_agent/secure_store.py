@@ -19,10 +19,18 @@ from pathlib import Path
 
 logger = logging.getLogger("sentinel.agent.store")
 DPAPI_PREFIX = "dpapi:v1:"
+DPAPI_MACHINE_PREFIX = "dpapi-machine:v1:"
+CRYPTPROTECT_LOCAL_MACHINE = 0x4
 
 
-def _dpapi_transform(value: bytes, *, protect: bool) -> bytes:
-    """Encrypt/decrypt bytes with Windows DPAPI scoped to the current user."""
+def _dpapi_transform(value: bytes, *, protect: bool, machine: bool = False) -> bytes:
+    """Encrypt/decrypt bytes with Windows DPAPI.
+
+    ``machine=False`` scopes the key to the current Windows user (interactive
+    agent); ``machine=True`` uses the local-machine scope so a Windows Service
+    running as SYSTEM can decrypt it. In both cases the config file itself is
+    ACL-restricted as an additional layer.
+    """
     if sys.platform != "win32":
         raise OSError("Windows DPAPI is available only on Windows")
 
@@ -37,6 +45,8 @@ def _dpapi_transform(value: bytes, *, protect: bool) -> bytes:
     source = DataBlob(len(value), ctypes.cast(source_buffer, ctypes.POINTER(ctypes.c_ubyte)))
     target = DataBlob()
     flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
+    if machine:
+        flags |= CRYPTPROTECT_LOCAL_MACHINE
 
     if protect:
         transform = crypt32.CryptProtectData
@@ -66,40 +76,47 @@ def _dpapi_transform(value: bytes, *, protect: bool) -> bytes:
         kernel32.LocalFree(ctypes.cast(target.pbData, wintypes.HLOCAL))
 
 
-def protect_api_key(api_key: str) -> str:
-    """Return a current-user DPAPI envelope on Windows, plaintext elsewhere."""
+def protect_api_key(api_key: str, *, machine: bool = False) -> str:
+    """Return a DPAPI envelope on Windows, plaintext elsewhere."""
     if sys.platform != "win32":
         return api_key
-    encrypted = _dpapi_transform(api_key.encode("utf-8"), protect=True)
-    return DPAPI_PREFIX + base64.b64encode(encrypted).decode("ascii")
+    encrypted = _dpapi_transform(api_key.encode("utf-8"), protect=True, machine=machine)
+    prefix = DPAPI_MACHINE_PREFIX if machine else DPAPI_PREFIX
+    return prefix + base64.b64encode(encrypted).decode("ascii")
 
 
 def unprotect_api_key(value: str) -> str:
-    """Decode a DPAPI envelope, raising if the current Windows user cannot."""
-    if not value.startswith(DPAPI_PREFIX):
+    """Decode a user- or machine-scoped DPAPI envelope."""
+    if value.startswith(DPAPI_MACHINE_PREFIX):
+        prefix, machine = DPAPI_MACHINE_PREFIX, True
+    elif value.startswith(DPAPI_PREFIX):
+        prefix, machine = DPAPI_PREFIX, False
+    else:
         return value
     if sys.platform != "win32":
         raise OSError("This configuration key is protected for a Windows user")
-    encrypted = base64.b64decode(value[len(DPAPI_PREFIX):], validate=True)
-    return _dpapi_transform(encrypted, protect=False).decode("utf-8")
+    encrypted = base64.b64decode(value[len(prefix):], validate=True)
+    return _dpapi_transform(encrypted, protect=False, machine=machine).decode("utf-8")
 
 
-def _icacls_targets() -> list[str]:
+def _icacls_targets(machine: bool = False) -> list[str]:
+    # SIDs are locale-independent. *S-1-5-18 = SYSTEM, *S-1-5-32-544 = Administrators.
+    if machine:
+        return ["*S-1-5-18:(F)", "*S-1-5-32-544:(F)"]
     user = os.environ.get("USERNAME") or getpass.getuser()
     domain = os.environ.get("USERDOMAIN")
     principal = f"{domain}\\{user}" if domain else user
-    # SIDs are locale-independent. *S-1-5-18 = SYSTEM, *S-1-5-32-544 = Administrators.
     # The owner needs full control (including DELETE) so atomic replace works.
     return [f"{principal}:(F)", "*S-1-5-18:(F)", "*S-1-5-32-544:(F)"]
 
 
-def restrict_permissions(path: Path) -> bool:
-    """Make ``path`` owner-readable/writable only. Best effort, never throws."""
+def restrict_permissions(path: Path, *, machine: bool = False) -> bool:
+    """Make ``path`` readable only by the allowed principals. Best effort, never throws."""
     path = Path(path)
     try:
         if sys.platform == "win32":
             args = ["icacls", str(path), "/inheritance:r"]
-            for target in _icacls_targets():
+            for target in _icacls_targets(machine):
                 args.extend(["/grant:r", target])
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             result = subprocess.run(
@@ -125,12 +142,12 @@ def restrict_permissions(path: Path) -> bool:
         return False
 
 
-def write_private_text(path: Path, text: str) -> None:
-    """Write text atomically, then restrict permissions (0600 / owner ACL)."""
+def write_private_text(path: Path, text: str, *, machine: bool = False) -> None:
+    """Write text atomically, then restrict permissions (0600 / ACLs)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    restrict_permissions(tmp)
+    restrict_permissions(tmp, machine=machine)
     os.replace(tmp, path)
-    restrict_permissions(path)
+    restrict_permissions(path, machine=machine)

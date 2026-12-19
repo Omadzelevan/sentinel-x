@@ -76,7 +76,12 @@ async def mark_presence(
     ip_address: str | None = None,
     commit: bool = True,
 ) -> dict[str, Any]:
-    status = DeviceStatus.ONLINE if online else DeviceStatus.OFFLINE
+    # An administrator-disabled device must stay disabled even when its socket
+    # closes after revocation or a late disconnect cleanup runs.
+    if device.status == DeviceStatus.DISABLED:
+        status = DeviceStatus.DISABLED
+    else:
+        status = DeviceStatus.ONLINE if online else DeviceStatus.OFFLINE
     now = utcnow()
     device.status = status
     device.last_seen_at = now

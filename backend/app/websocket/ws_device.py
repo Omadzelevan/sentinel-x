@@ -142,6 +142,9 @@ async def device_socket(websocket: WebSocket, key: str | None = Query(default=No
                     await _on_telemetry(app, hub, device_id, device_name, data)
                 elif msg_type == "event":
                     await _on_event(app, device_id, data)
+                elif msg_type == "config.ack":
+                    logger.info("device %s acknowledged config update: %s", device_id, data.get("applied"))
+                    await hub.broadcast("device.config_ack", {"device_id": device_id, **data})
                 elif msg_type == "rpc.response":
                     if isinstance(message.get("id"), str):
                         hub.resolve_rpc(
@@ -313,6 +316,25 @@ async def _on_telemetry(app, hub, device_id: str, device_name: str, data: dict) 
             attrs["ble_count"] = len(payload.get("ble", []))
             fresh.attributes = attrs
             db.commit()
+
+        from app.services.wireless import get_wireless_analyzer
+
+        alerts = get_wireless_analyzer().analyze(
+            device_id, payload.get("wifi", []), payload.get("ble", [])
+        )
+        for alert in alerts:
+            await emit_event(
+                db,
+                hub,
+                event_type=alert["event_type"],
+                severity=alert["severity"],
+                source="device",
+                title=alert["title"],
+                description=alert.get("description", ""),
+                device_id=device_id,
+                data={**alert.get("data", {}), "sensor_device_id": device_id, "sensor_name": device_name},
+                commit=True,
+            )
     finally:
         db.close()
     await hub.broadcast("device.telemetry", payload)
