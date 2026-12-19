@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.api.deps import AnyAuth, AuthContext, get_db
+from app.api.deps import AnyAuth, AuthContext, OperatorAuth, get_db
 from app.models import (
     Agent,
     Device,
@@ -20,6 +20,14 @@ from app.models import (
 )
 from app.models.base import utcnow
 from app.schemas.security import OverviewOut, ScanJobOut, SecurityEventOut
+from app.services.service import (
+    install_sync,
+    uninstall_sync,
+    start_service_sync,
+    stop_service_sync,
+    restart_service_sync,
+    get_status_sync,
+)
 
 router = APIRouter(tags=["system"])
 
@@ -120,3 +128,81 @@ async def overview(
         lab_allowlist=settings.lab_allowlist_entries,
         demo_mode=settings.demo_mode,
     )
+
+
+@router.post("/service/start", response_model=dict)
+async def service_start(request: Request, ctx: AuthContext = OperatorAuth, db: Session = Depends(get_db)) -> dict:
+    """Start the Sentinel-X Agent Windows Service."""
+    result = install_sync()
+    if result["ok"]:
+        return {"ok": True, "message": result["message"]}
+    raise AppError(400, "service_error", result.get("error", "unknown error"))
+
+
+@router.post("/service/stop", response_model=dict)
+async def service_stop(request: Request, ctx: AuthContext = OperatorAuth, db: Session = Depends(get_db)) -> dict:
+    """Stop the Sentinel-X Agent Windows Service."""
+    result = stop_service_sync()
+    if result["ok"]:
+        return {"ok": True, "message": result["message"]}
+    raise AppError(400, "service_error", result.get("error", "unknown error"))
+
+
+@router.post("/service/restart", response_model=dict)
+async def service_restart(request: Request, ctx: AuthContext = OperatorAuth, db: Session = Depends(get_db)) -> dict:
+    """Restart the Sentinel-X Agent Windows Service."""
+    result = restart_service_sync()
+    if result["ok"]:
+        return {"ok": True, "message": result["message"]}
+    raise AppError(400, "service_error", result.get("error", "unknown error"))
+
+
+@router.post("/service/status", response_model=dict)
+async def service_status(request: Request, ctx: AuthContext = AnyAuth, db: Session = Depends(get_db)) -> dict:
+    """Get the Sentinel-X Agent Windows Service status."""
+    result = get_status_sync()
+    if result["ok"]:
+        return {"ok": True, "status": result["status"]}
+    raise AppError(400, "service_error", result.get("error", "unknown error"))
+
+
+@router.post("/device/{device_id}/config", response_model=dict)
+async def device_config_update(
+    device_id: str,
+    request: Request,
+    ctx: AuthContext = OperatorAuth,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Send a configuration update to a registered device.
+
+    The request body contains the configuration key-value pairs to update.
+    The backend forwards the update to the connected device via WebSocket.
+    """
+    from app.services.service import start_service_async, stop_service_async
+    
+    hub = request.app.state.hub
+    
+    # Resolve the device to get its key
+    from app.models import Device
+    device = db.scalar(select(Device).where(Device.device_id == device_id))
+    if device is None:
+        raise AppError(404, "device_not_found", f"Device {device_id} not found")
+    
+    # If the device has an associated agent, send through the agent
+    if device.agent is not None and hub.is_online(device.agent.agent_id):
+        # Get the config from the request
+        body = await request.json()
+        config = body.get("config", {})
+        force = body.get("force", False)
+        
+        # Send the config update to the agent
+        success = await hub.send_config_update(device.agent.agent_id, config, force=force)
+        if success:
+            return {"ok": True, "message": "Configuration update sent to device", "device_id": device_id}
+        else:
+            raise AppError(503, "agent_offline", "Device is not connected")
+    
+    # If no agent is connected, store the config for later delivery
+    # (The device will receive it when it reconnects)
+    # For now, return an error if no agent is available
+    raise AppError(503, "agent_offline", "No connected agent available for device configuration")

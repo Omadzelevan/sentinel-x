@@ -38,6 +38,10 @@ class AgentRPC:
             "file.list": self._file_list,
             "file.read": self._file_read,
             "file.write": self._file_write,
+            "service.start": self._service_start,
+            "service.stop": self._service_stop,
+            "service.restart": self._service_restart,
+            "service.status": self._service_status,
         }
 
     @property
@@ -188,3 +192,56 @@ class AgentRPC:
         if not isinstance(session_id, str) or not isinstance(path, str) or not isinstance(content_b64, str):
             raise AgentError("invalid_params", "session_id, path and content_b64 are required")
         return await self.sessions.write_file(session_id, path, content_b64)
+
+    async def _service_start(self, params: dict) -> dict:
+        """Start the Windows Service."""
+        if sys.platform != "win32":
+            raise AgentError("unsupported_operation", "Service control is only available on Windows")
+        try:
+            from sentinel_agent.service import start_service
+            success, message = start_service()
+            if success:
+                return {"ok": True, "result": {"message": message}}
+            else:
+                raise AgentError("service_failed", message)
+        except ImportError:
+            raise AgentError("service_not_available", "Service module not available")
+
+    async def _service_stop(self, params: dict) -> dict:
+        """Stop the Windows Service."""
+        if sys.platform != "win32":
+            raise AgentError("unsupported_operation", "Service control is only available on Windows")
+        try:
+            from sentinel_agent.service import stop_service
+            success, message = stop_service()
+            if success:
+                return {"ok": True, "result": {"message": message}}
+            else:
+                raise AgentError("service_failed", message)
+        except ImportError:
+            raise AgentError("service_not_available", "Service module not available")
+
+    async def _service_restart(self, params: dict) -> dict:
+        """Restart the Windows Service."""
+        if sys.platform != "win32":
+            raise AgentError("unsupported_operation", "Service control is only available on Windows")
+        try:
+            from sentinel_agent.service import restart_service
+            success, message = restart_service()
+            if success:
+                return {"ok": True, "result": {"message": message}}
+            else:
+                raise AgentError("service_failed", message)
+        except ImportError:
+            raise AgentError("service_not_available", "Service module not available")
+
+    async def _service_status(self, params: dict) -> dict:
+        """Get the Windows Service status."""
+        if sys.platform != "win32":
+            raise AgentError("unsupported_operation", "Service status is only available on Windows")
+        try:
+            from sentinel_agent.service import get_status
+            status = get_status()
+            return {"ok": True, "result": status}
+        except ImportError:
+            raise AgentError("service_not_available", "Service module not available")

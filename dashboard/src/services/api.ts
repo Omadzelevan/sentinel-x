@@ -349,6 +349,9 @@ export const api = {
     networkDevices: (limit = 200) =>
       request<NetworkDevice[]>(`/api/security/network-devices${buildQuery({ limit })}`),
     summary: () => request<SecuritySummary>("/api/security/summary"),
+    threatSummary: () => request("/api/security/threat/summary"),
+    threatDevice: (macAddress: string) =>
+      request(`/api/security/threat/device/${macAddress}`),
   },
   admin: {
     audit: (filters: { action?: string; actor_id?: number | null; limit?: number; offset?: number }) =>

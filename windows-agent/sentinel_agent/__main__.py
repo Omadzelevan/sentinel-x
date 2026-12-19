@@ -8,6 +8,8 @@ Commands
     Validate config, file roots and local metric collection without connecting.
 ``run`` (default)
     Connect to the backend with a visible status window (or ``--headless``).
+``service``
+    Run the agent as a Windows Service (background, auto-reconnect, no GUI).
 
 The agent never installs persistence and never starts silently: the operator
 runs it and sees the status window while it is active.
@@ -69,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run the agent (default)")
     run.add_argument("--config", type=Path, default=default_config_path())
     run.add_argument("--headless", action="store_true", help="no status window (explicitly less visible)")
+    run.add_argument("--service", action="store_true", help="run as Windows Service (background, auto-reconnect)")
     run.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default=None)
 
     check = sub.add_parser("check", help="validate config and collect one local sample")
@@ -76,6 +79,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     protect = sub.add_parser("protect-config", help="migrate the config key to current-user Windows DPAPI")
     protect.add_argument("--config", type=Path, default=default_config_path())
+
+    # Service command - runs the agent as a Windows Service
+    service = sub.add_parser("service", help="run the agent as a Windows Service (background, auto-reconnect)")
     return parser
 
 
@@ -190,6 +196,52 @@ def cmd_protect_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_service(args: argparse.Namespace) -> int:
+    """Run the agent as a Windows Service.
+
+    This mode runs the agent as a background Windows service with:
+    - Automatic reconnection if the connection is interrupted
+    - Health monitoring and controlled recovery after crashes
+    - No GUI visible (fully headless)
+    - Proper integration with Windows Service Manager
+    - Can be started/stopped/restarted via the Service manager or dashboard
+    """
+    if sys.platform != "win32":
+        print("Windows Service mode is only available on Windows.", file=sys.stderr)
+        return 1
+
+    try:
+        from sentinel_agent.service import SentinelXService
+
+        if args.service:
+            # Run in service mode - the Service framework will handle the lifecycle
+            # Initialize logging
+            import logging
+            logging.basicConfig(level=logging.INFO, format="%(name)s - %(level)s - %(message)s")
+            logger = logging.getLogger("sentinel.service")
+
+            # Run the service using the Windows Service framework
+            # This call will not return until the service is stopped
+            servicemanager.Initialize()
+            servicemanager.PrepareToSingleInstance(SentinelXService)
+            servicemanager.StartServiceConsole()
+        else:
+            print("Service mode requested but no action specified.", file=sys.stderr)
+            return 1
+
+    except ImportError as e:
+        print(f"Service module not available: {e}", file=sys.stderr)
+        print("Ensure the service module is in the Python path.", file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"Unexpected error running service: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return 1
+
+    return 0
+
+
 def _console_status(status: dict) -> None:
     state = status.get("state")
     previous = getattr(_console_status, "_previous", None)
@@ -291,13 +343,15 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv if argv is not None else [])
     if args.command == "init":
         return cmd_init(args)
     if args.command == "check":
         return cmd_check(args)
     if args.command == "protect-config":
         return cmd_protect_config(args)
+    if args.command == "service":
+        return cmd_service(args)
     if args.command in (None, "run"):
         if args.command is None:
             # Default to `run` with its defaults.

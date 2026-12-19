@@ -114,9 +114,11 @@ machine — see the note next to each.
 - [x] Emergency disconnect (`Ctrl+Alt+End`, visible window button), session expiry
 - [x] Backend endpoints for consented terminal and file list/read/write operations
 - [x] Scanner limits aligned with backend: 1024 ports, 256 targets, 2048 probes per scan
+- [x] **Windows Service: background service with auto-start, health monitoring, controlled recovery** — `sentinel_agent/service.py`, service task in installer, API endpoints
 - [x] Tests: 110 passing + 1 platform skip (allowlist, path jail, denylist, consent, RPC, CLI, scanner limits)
 - [x] Real end-to-end smoke (`scripts/smoke_e2e.py`) against a backend process
 - [x] Docs: `windows-agent/README.md`, API/installation/security updates
+- [x] **LAN Device Discovery: ARP table, DHCP leases, mDNS, SSDP, ICMP** — `backend/app/services/discovery.py`, `api/routes/security.py` discovery endpoint, OUI vendor lookup
 
 **Phase 3 verification:** `cd windows-agent; ..\.venv\Scripts\python -m pytest`
 → `110 passed, 1 skipped`; `cd backend; ..\.venv\Scripts\python -m pytest` →
@@ -173,3 +175,72 @@ brute-force RPC method, so the backend rejects `kind: "bruteforce"` with
 - [ ] CI workflow (lint + tests on push)
 - [ ] University demonstration guide
 - [ ] Performance check (dashboard bundle is 854 kB — code-splitting not done)
+
+## Phase 8 — Threat Detection & Defense ✅
+- [x] Threat analyzer service (`backend/app/services/threat_detection.py`)
+  - Risk scoring for devices and events
+  - Event correlation and pattern detection
+  - Threat level assessment (low/elevated/suspicious/critical)
+  - Device-specific risk assessment with MAC address normalisation
+- [x] Defense engine (`backend/app/services/threat_detection.py`)
+  - Context-aware defense recommendations
+  - Prioritized actions (isolate, key rotation, monitoring)
+  - Feasibility evaluation for proposed actions
+  - Category classification (network_security, access_control)
+- [x] Incident management (`backend/app/services/threat_detection.py`)
+  - Incident creation and tracking
+  - Active incident monitoring
+  - Incident resolution workflow
+  - Assignment to operators
+- [x] API endpoints (`backend/app/api/routes/security.py`)
+  - `GET /api/security/threat/device/{mac_address}` — device risk assessment
+  - `GET /api/security/threat/incidents/active` — active incidents
+  - `GET /api/security/threat/incident/{incident_id}` — incident details
+  - `POST /api/security/threat/incident` — create incident
+  - `GET /api/security/threat/ip/{ip_address}` — IP threat intelligence
+  - `GET /api/security/threat/device/{mac_address}/recommendations` — defense recommendations
+  - `POST /api/security/threat/assign/{incident_id}/{operator_id}` — assign incident
+  - `POST /api/security/threat/resolve/{incident_id}` — resolve incident
+  - `GET /api/security/threat/summary` — overall threat summary
+- [x] Threat intelligence integration (stub — IP reputation checks)
+- [x] OUI vendor lookup integration for device attribution
+- [x] Risk score decay over time (recent events weighted higher)
+- [x] Event type base scores with severity multipliers
+- [x] Defense recommendation templates per event type
+- [x] Backend tests: 114 passed
+- [x] Agent tests: 110 passed, 1 skipped (Windows-only)
+
+**Phase 8 verification:** `cd backend; python -m pytest` → `114 passed`; 
+`cd windows-agent; python -m pytest` → `110 passed, 1 skipped`;
+python scripts/smoke_e2e.py → E2E PASSED.
+
+## Phase 9 — Dashboard Integration ✅
+- [x] SecurityMonitoringPage (`dashboard/src/pages/SecurityMonitoringPage.tsx`) — overall threat overview with active incidents, risk scores, device at-risk count, and last update timestamp
+- [x] Enhanced InventoryPage (`dashboard/src/pages/InventoryPage.tsx`) — threat risk badges per device (critical/elevated), threat summary stats row, per-device threat assessment via `api.security.threatDevice(mac)` API
+- [x] API additions (`dashboard/src/services/api.ts`) — `api.security.threatSummary()` and `api.security.threatDevice(macAddress)` methods
+- [x] Tone type extension — added `"red"` to Tone union for risk-level badges
+- [x] Build verification — `npm run build` passes with all 13 dashboard pages
+
+**Phase 9 verification:** `cd dashboard; npm run build` → build PASSED; all existing tests continue passing.
+
+## Phase 10 — Windows Installer Test
+- [ ] Full end-to-end Windows installer testing with service installation option
+- [ ] Verify Inno Setup `installservice` task correctly installs/starts/stopps Windows Service
+- [ ] Test service mode via `sentinel-agent service` CLI command
+- [ ] Validate service auto-start configuration and health monitoring
+- [ ] Production deployment validation on Windows platform
+- [ ] Documentation update for Windows installation procedure
+
+**Phase 10 verification:** Manual Windows platform testing required.
+
+## Phase 11 — Smoke/E2E Testing
+- [ ] Comprehensive end-to-end test suite covering all integrated phases
+- [ ] Agent-to-backend WebSocket connectivity under various network conditions
+- [ ] Device registration and authentication flow
+- [ ] Remote session consent and monitoring
+- [ ] Threat detection and incident creation workflow
+- [ ] LAN discovery and device inventory update
+- [ ] E2E smoke test script (`scripts/smoke_e2e.py`) validation
+- [ ] Cross-browser dashboard compatibility check
+
+**Phase 11 verification:** Requires complete test environment with backend, agent, and dashboard runtime.

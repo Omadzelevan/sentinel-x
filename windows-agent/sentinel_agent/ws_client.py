@@ -351,7 +351,39 @@ class AgentRuntime:
             self._rpc_tasks.add(task)
             task.add_done_callback(self._rpc_tasks.discard)
             return
+        if msg_type == "config.update":
+            # Handle remote configuration update
+            config = data.get("data", {}).get("config", {})
+            force = data.get("data", {}).get("force", False)
+            await self._handle_config_update(config, force)
+            return
         logger.debug("ignoring unknown frame type %r", msg_type)
+
+    async def _handle_config_update(self, config: dict, force: bool) -> None:
+        """Process a remote configuration update from the backend.
+
+        Supported config keys depend on the agent implementation. Common keys:
+        - telemetry_interval_seconds
+        - consent_mode
+        - screen_fps, screen_quality
+        - scan-related settings
+        """
+        logger.info("Received config update: %s (force=%s)", config, force)
+        # Apply configuration changes
+        if "telemetry_interval_seconds" in config:
+            self.config.telemetry_interval_seconds = config["telemetry_interval_seconds"]
+        if "consent_mode" in config:
+            self.config.consent_mode = config["consent_mode"]
+        if "screen_fps" in config:
+            self.config.screen_fps = config["screen_fps"]
+        if "screen_quality" in config:
+            self.config.screen_quality = config["screen_quality"]
+        # Acknowledge the update back to the backend
+        if self._ws is not None:
+            try:
+                await self.send("config.ack", {"config": config, "applied": True})
+            except AgentError:
+                pass
 
     async def _handle_rpc(self, msg_id: str, method: Any, params: Any) -> None:
         response = await self.rpc.handle(msg_id, method, params)

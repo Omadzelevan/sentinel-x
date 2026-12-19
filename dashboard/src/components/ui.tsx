@@ -14,7 +14,7 @@ import { ApiError } from "../services/api";
 import { relativeTime } from "../services/format";
 import { useNow } from "../hooks/useResource";
 
-export type Tone = "slate" | "cyan" | "emerald" | "amber" | "rose" | "violet" | "sky";
+export type Tone = "slate" | "cyan" | "emerald" | "amber" | "rose" | "violet" | "sky" | "red";
 
 const badgeTones: Record<Tone, string> = {
   slate: "border-slate-500/30 bg-slate-500/10 text-slate-300",
@@ -24,6 +24,7 @@ const badgeTones: Record<Tone, string> = {
   rose: "border-rose-400/30 bg-rose-500/10 text-rose-200",
   violet: "border-violet-400/30 bg-violet-500/10 text-violet-200",
   sky: "border-sky-400/30 bg-sky-500/10 text-sky-200",
+  red: "text-red-300 bg-red-500/10 border-red-400/20",
 };
 
 export function Badge({
@@ -31,7 +32,7 @@ export function Badge({
   tone = "slate",
   className = "",
 }: {
-  children: ReactNode;
+  children?: ReactNode;
   tone?: Tone;
   className?: string;
 }) {
@@ -85,7 +86,7 @@ export function Panel({
   title?: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   className?: string;
   bodyClassName?: string;
 }) {
@@ -125,6 +126,7 @@ export function StatCard({
     amber: "text-amber-300 bg-amber-500/10 border-amber-400/20",
     rose: "text-rose-300 bg-rose-500/10 border-rose-400/20",
     violet: "text-violet-300 bg-violet-500/10 border-violet-400/20",
+  red: "text-red-300 bg-red-500/10 border-red-400/20",
     sky: "text-sky-300 bg-sky-500/10 border-sky-400/20",
   };
   return (
@@ -296,7 +298,7 @@ export function Modal({
   open: boolean;
   title: ReactNode;
   onClose: () => void;
-  children: ReactNode;
+  children?: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
 }) {
@@ -351,11 +353,11 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
   );
 }
 
-export function PageGrid({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function PageGrid({ children, className = "" }: { children?: ReactNode; className?: string }) {
   return <div className={`space-y-5 ${className}`}>{children}</div>;
 }
 
-export function MonoBlock({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function MonoBlock({ children, className = "" }: { children?: ReactNode; className?: string }) {
   return (
     <pre
       className={`mono max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-white/[0.06] bg-black/40 p-3 text-slate-200 ${className}`}

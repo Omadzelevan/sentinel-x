@@ -154,6 +154,26 @@ class ConnectionManager:
             logger.debug("broadcast %s delivered to %d/%d dashboards", msg_type, delivered, len(targets))
         return delivered
 
+    # ------------------------------------------------------------------ configuration updates
+    async def send_config_update(
+        self, key: str, config: dict[str, Any], *, force: bool = False
+    ) -> bool:
+        """Send a configuration update to a specific agent or device.
+
+        Used for remote configuration changes (e.g., scan settings, telemetry
+        intervals, consent mode). The recipient should acknowledge the update.
+
+        Returns True if the update was sent successfully.
+        """
+        peer = self._peers.get(key)
+        if peer is None:
+            return False
+        payload = envelope("config.update", {"config": config, "force": force})
+        ok = await self._send(peer.websocket, peer.lock, payload)
+        if not ok:
+            await self.unregister_peer(key, peer.websocket)
+        return ok
+
     # ------------------------------------------------------------------ dashboards
     async def register_dashboard(
         self, websocket: WebSocket, meta: dict[str, Any] | None = None
