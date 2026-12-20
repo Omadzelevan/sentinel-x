@@ -125,11 +125,14 @@ class WirelessAnalyzer:
                 )
 
             old = previous.get(bssid)
-            if old is not None and old.get("channel") is not None and channel is not None:
-                if old["channel"] != channel and self._allow_alert(
-                    device_id, "channel_change", bssid
-                ):
-                    alerts.append(
+            if (
+                old is not None
+                and old.get("channel") is not None
+                and channel is not None
+                and old["channel"] != channel
+                and self._allow_alert(device_id, "channel_change", bssid)
+            ):
+                alerts.append(
                         {
                             "event_type": "channel_change",
                             "severity": Severity.LOW,
@@ -216,33 +219,39 @@ class WirelessAnalyzer:
             if not name:
                 continue
 
-            if record["names"] and name not in record["names"]:
-                if self._allow_alert(device_id, "ble_impersonation", f"rename:{address}"):
-                    alerts.append(
-                        {
-                            "event_type": "ble_impersonation",
-                            "severity": Severity.MEDIUM,
-                            "title": f"BLE device {address} changed advertised name",
-                            "description": (
-                                f"BLE address {address} previously advertised "
-                                f"'{sorted(record['names'])[0]}' and now advertises '{name}'. "
-                                "A changing identity can indicate spoofing or reflashing."
-                            ),
-                            "data": {
-                                "address": address,
-                                "name": name,
-                                "previous_names": sorted(record["names"]),
-                                "rssi": rssi,
-                                "advertisement_type": adv_type,
-                            },
-                        }
-                    )
+            if (
+                record["names"]
+                and name not in record["names"]
+                and self._allow_alert(device_id, "ble_impersonation", f"rename:{address}")
+            ):
+                alerts.append(
+                    {
+                        "event_type": "ble_impersonation",
+                        "severity": Severity.MEDIUM,
+                        "title": f"BLE device {address} changed advertised name",
+                        "description": (
+                            f"BLE address {address} previously advertised "
+                            f"'{sorted(record['names'])[0]}' and now advertises '{name}'. "
+                            "A changing identity can indicate spoofing or reflashing."
+                        ),
+                        "data": {
+                            "address": address,
+                            "name": name,
+                            "previous_names": sorted(record["names"]),
+                            "rssi": rssi,
+                            "advertisement_type": adv_type,
+                        },
+                    }
+                )
             record["names"].add(name)
 
             addresses = names.setdefault(name, set())
-            if address not in addresses and addresses:
-                if self._allow_alert(device_id, "ble_impersonation", f"dupname:{name}"):
-                    alerts.append(
+            if (
+                address not in addresses
+                and addresses
+                and self._allow_alert(device_id, "ble_impersonation", f"dupname:{name}")
+            ):
+                alerts.append(
                         {
                             "event_type": "ble_impersonation",
                             "severity": Severity.MEDIUM,

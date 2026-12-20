@@ -22,8 +22,9 @@ backend.
 
 ## Requirements
 
-- Arduino IDE 2.x or `arduino-cli` with the **ESP32 Arduino core 3.x**
-  (ESP-IDF 5.x) and board package `esp32:esp32`.
+- Arduino IDE 2.x or `arduino-cli` with the **ESP32 Arduino core 3.x or 4.x**
+  and board package `esp32:esp32`. The sketch has compatibility branches for
+  both APIs (core 4.0.0 compile-verified; see Verification status below).
 - Libraries (Library Manager):
   - **ArduinoJson** 6.x (the code uses `DynamicJsonDocument` / `StaticJsonDocument`)
   - **WebSockets** by Markus Sattler (Links2004), 2.4.x or newer
@@ -35,7 +36,7 @@ backend.
 | Board | ESP32S3 Dev Module |
 | Flash Size | 16MB (128Mb) |
 | PSRAM | OPI PSRAM |
-| Partition Scheme | a 16MB scheme with OTA support (two app slots) |
+| Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) with OTA (`app3M_fat9M_16MB`) |
 | Upload Speed | 921600 (or 115200 if unstable) |
 
 ## Configuration
@@ -134,14 +135,30 @@ reports an `ota.failed` event.
 
 ## Verification status
 
-The firmware was rewritten and statically reviewed on Linux; it has **not**
-been compiled or run on a physical ESP32-S3 in this environment. Before
+**Compile-verified on Linux** with `arduino-cli 1.6.1`, Arduino-ESP32 4.0.0,
+ArduinoJson 6.21.5 and WebSockets 2.6.1 using:
+
+```bash
+arduino-cli compile \
+  --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" \
+  firmware/arduino/SentinelX
+```
+
+Result: sketch uses 1,362,176 bytes (43%) of the 3 MB app partition; global
+variables use 102,944 bytes (31%) of dynamic memory (224,736 bytes free). No
+errors or warnings. This also caught and fixed two real build bugs: `config.h`
+must be included before the optional BLE headers, and core 4.x uses PSA Crypto
+and the unified `BLE` API (compatibility branches were added for core 3.x).
+
+The firmware has **not** been flashed or run on a physical ESP32-S3 N16R8
+board in this environment, so runtime behaviour is still unverified. Before
 production use:
 
-1. Compile for ESP32S3 Dev Module with the settings above and fix any
-   core/library version differences.
-2. Flash a board, confirm Wi-Fi connection, `hello.ack`, telemetry arrival on
-   the dashboard Wi-Fi / Bluetooth pages, NVS persistence after power cycle,
-   and remote `config.update` acknowledgement.
+1. Flash the compiled sketch, confirm the serial log and Wi-Fi connection.
+2. Confirm `hello.ack` and telemetry arrival on the dashboard Wi-Fi /
+   Bluetooth pages, NVS persistence after power cycle, and remote
+   `config.update` acknowledgement.
 3. Test OTA with a correctly signed image and confirm unsigned/tampered images
    are rejected and the previous firmware keeps running.
+4. Confirm the loop task rebuilds event frames after OTA and the hardware
+   watchdog behaves under a real scan load.

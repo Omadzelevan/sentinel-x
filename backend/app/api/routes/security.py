@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy import String, cast, func, select
@@ -35,17 +35,6 @@ from app.services.devices import resolve_agent
 from app.services.discovery import discover_lan_devices_sync
 from app.services.events import emit_event
 from app.services.network_devices import normalise_mac
-from app.services.threat_detection import (
-    ThreatAnalyzer,
-    DefenseEngine,
-    IncidentManager,
-    assess_device_threat,
-    get_defense_recommendations,
-    create_security_incident,
-    get_active_incidents_summary,
-    get_incident_manager,
-    check_ip_threat,
-)
 from app.services.scan import (
     ensure_supported_kind,
     execute_scan,
@@ -54,6 +43,13 @@ from app.services.scan import (
     serialise_findings,
 )
 from app.services.settings_store import scan_default_ports
+from app.services.threat_detection import (
+    assess_device_threat,
+    check_ip_threat,
+    create_security_incident,
+    get_defense_recommendations,
+    get_incident_manager,
+)
 
 logger = logging.getLogger("sentinel.security")
 
@@ -403,7 +399,7 @@ async def device_threat_recommendations(
         .limit(50)
     ).all()
 
-    device_info: Optional[dict] = None
+    device_info: dict | None = None
     if device:
         device_info = {
             "mac_address": mac_normalised,
@@ -536,8 +532,6 @@ async def discover_lan(
     import asyncio
 
     # Run discovery in a thread to avoid blocking the event loop
-    loop = asyncio.get_event_loop()
-
     def _discover() -> list[dict[str, Any]]:
         # Use sync wrapper for single-use discovery
         return discover_lan_devices_sync(timeout=10.0)

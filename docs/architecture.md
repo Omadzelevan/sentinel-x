@@ -1,9 +1,11 @@
 # SENTINEL X — Architecture
 
-> Status: **Phase 1 (design), Phase 2 (backend) and Phase 3 (Windows agent) are
-> complete and tested.** Phases 4–7 (dashboard, firmware, security modules,
-> deployment) are tracked in `TODO.md`. This document is the source of truth for
-> component boundaries, protocols and trust boundaries.
+> Status: backend, Windows agent (including optional visible Windows Service
+> mode), React dashboard, ESP32-S3 Arduino firmware and installer sources are
+> implemented; Linux-verified tests pass. Windows SCM/installer execution and
+> ESP32-S3 hardware bring-up still require verification on real Windows and
+> hardware. Remaining items are tracked in `TODO.md`. This document is the
+> source of truth for component boundaries, protocols and trust boundaries.
 
 ## 1. Purpose and scope
 
@@ -23,11 +25,11 @@ exploitation, persistence, stealth or AV evasion. See `docs/security.md`.
 
 ```
 ┌────────────────────┐        ┌──────────────────────────────┐
-│  ESP32-S3 handheld │        │  Windows workstation         │
-│  firmware/         │        │  windows-agent/              │
-│  - LVGL UI         │        │  - monitoring (psutil)       │
-│  - Wi-Fi/BLE scan  │        │  - screen stream (mss)       │
-│  - subnet discovery│        │  - file mgr, terminal, procs │
+│  ESP32-S3 N16R8    │        │  Windows workstation         │
+│  firmware/arduino/ │        │  windows-agent/              │
+│  - passive Wi-Fi   │        │  - monitoring (psutil)       │
+│  - passive BLE     │        │  - screen stream (mss)       │
+│  - NVS config/OTA  │        │  - file mgr, terminal, procs │
 └─────────┬──────────┘        └───────────────┬──────────────┘
           │ WSS (device key)                  │ WSS (agent key)
           │                                   │
@@ -166,6 +168,8 @@ machine has no Docker, so no unvalidated compose file is shipped).
 ## 9. Explicit non-goals
 
 No exploit delivery, no credential capture, no ARP/DNS spoofing, no evasion, no
-hidden install, no remote shell *without* an allowlist, no persistence
-mechanisms. Any capability that cannot be implemented safely is documented as
-out of scope rather than partially implemented.
+hidden install, no remote shell *without* an allowlist, no hidden persistence.
+The optional visible Windows Service (`SentinelXAgent`) is the only supported
+background mechanism; it is registered only by explicit operator choice and is
+visible in Services and Task Manager. Any capability that cannot be implemented
+safely is documented as out of scope rather than partially implemented.

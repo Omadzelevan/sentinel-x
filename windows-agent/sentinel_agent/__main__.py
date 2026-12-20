@@ -11,8 +11,11 @@ Commands
 ``service``
     Run the agent as a Windows Service (background, auto-reconnect, no GUI).
 
-The agent never installs persistence and never starts silently: the operator
-runs it and sees the status window while it is active.
+``init`` and ``run`` never register persistence: the operator starts the agent
+interactively and sees the status window. Background auto-start is possible
+only through the optional visible ``SentinelXAgent`` Windows Service, which is
+registered by explicit operator choice (installer, ``service`` CLI or the
+authenticated dashboard RPC) and is visible in Services and Task Manager.
 """
 
 from __future__ import annotations

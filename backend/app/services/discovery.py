@@ -15,18 +15,15 @@ import asyncio
 import logging
 import re
 import socket
-import struct
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import aiohttp
-
-from app.core.errors import AppError
 
 logger = logging.getLogger("backend.discovery")
 
 # OUI (Organizationally Unique Identifier) prefix database (subset)
 # In production, this would be a complete OUI lookup service or database
-_OUI_DB: Dict[str, str] = {
+_OUI_DB: dict[str, str] = {
     "00:03:4b": "Apple, Inc.",
     "00:1b:21": "Apple, Inc.",
     "00:1e:c2": "Apple, Inc.",
@@ -45,7 +42,6 @@ _OUI_DB: Dict[str, str] = {
     "00:2d:5e": "Dell Inc.",
     "00:30:65": "Intel Corporate",
     "00:36:e8": "Intel Corporate",
-    "00:50:56": "Intel Corporate",
     "00:a0:96": "Intel Corporate",
     "00:d0:b5": "Intel Corporate",
     "00:e0:4c": "Cisco Systems, Inc.",
@@ -67,7 +63,6 @@ _OUI_DB: Dict[str, str] = {
     "00:1c:44": "Microsoft",
     "00:1d:68": "Microsoft",
     "00:1f:33": "Microsoft",
-    "00:21:91": "Microsoft",
     "00:22:59": "Microsoft",
     "00:23:61": "Microsoft",
     "00:23:6e": "Microsoft",
@@ -141,8 +136,8 @@ def lookup_vendor(mac: str) -> str:
 
 
 async def discover_lan_devices(
-    timeout: float = 5.0, *, session: Optional[aiohttp.ClientSession] = None
-) -> list[Dict[str, Any]]:
+    timeout: float = 5.0, *, session: aiohttp.ClientSession | None = None
+) -> list[dict[str, Any]]:
     """Discover LAN devices using authorized methods.
 
     Gathers device information from:
@@ -154,32 +149,32 @@ async def discover_lan_devices(
     Returns a list of discovered devices with available information.
     """
     devices: list[dict[str, Any]] = []
-    
+
     # Method 1: ARP table discovery
     arp_devices = _discover_arp()
     devices.extend(arp_devices)
     logger.debug("ARP discovery: %d devices", len(arp_devices))
-    
+
     # Method 2: mDNS discovery
     # mdns_devices = await _discover_mdns(timeout, session)
     # devices.extend(mdns_devices)
     # logger.debug("mDNS discovery: %d devices", len(mdns_devices))
-    
+
     # Method 3: SSDP discovery
     # ssdp_devices = await _discover_ssdp(timeout, session)
     # devices.extend(ssdp_devices)
     # logger.debug("SSDP discovery: %d devices", len(ssdp_devices))
-    
+
     # Method 4: DHCP lease discovery
     # dhcp_devices = await _discover_dhcp(timeout, session)
     # devices.extend(dhcp_devices)
     # logger.debug("DHCP discovery: %d devices", len(dhcp_devices))
-    
+
     # Method 5: ICMP ping sweep
     # icmp_devices = await _discover_icmp(timeout, session)
     # devices.extend(icmp_devices)
     # logger.debug("ICMP discovery: %d devices", len(icmp_devices))
-    
+
     # Deduplicate devices by IP address
     seen_ips: set[str] = set()
     unique_devices: list[dict[str, Any]] = []
@@ -192,7 +187,7 @@ async def discover_lan_devices(
             if vendor:
                 device["vendor"] = lookup_vendor(device.get("mac_address", ""))
             unique_devices.append(device)
-    
+
     logger.info("LAN discovery total: %d unique devices", len(unique_devices))
     return unique_devices
 
@@ -204,12 +199,12 @@ def _discover_arp() -> list[dict[str, Any]]:
         List of discovered devices with IP, MAC, hostname, vendor, and device type.
     """
     devices: list[dict[str, Any]] = []
-    
+
     try:
         # Run arp -a command
-        import subprocess
         import platform
-        
+        import subprocess
+
         if platform.system() == "Windows":
             result = subprocess.run(
                 ["arp", "-a"],
@@ -232,23 +227,22 @@ def _discover_arp() -> list[dict[str, Any]]:
                     r"^\?\s+\((\d{1,3}(?:\.\d{1,3}){3})\)\s+at\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+.*?\son\s+(\S+)",
                     line,
                 )
-                
+
                 if win_match:
-                    ip, mac, state = win_match.group(1), win_match.group(2), win_match.group(3)
+                    ip, mac = win_match.group(1), win_match.group(2)
                 elif linux_match:
-                    ip, mac, iface = linux_match.group(1), linux_match.group(2), linux_match.group(3)
-                    # Add interface info to vendor check
+                    ip, mac = linux_match.group(1), linux_match.group(2)
                 else:
                     continue
-                
+
                 mac_norm = mac.lower().replace("-", ":")
                 if not re.match(r"^([0-9a-f]{2}(:[0-9a-f]{2}){5})$", mac_norm):
                     continue
-                
+
                 hostname = _get_hostname_from_ip(ip)
                 vendor = lookup_vendor(mac_norm)
                 device_type = classify_device(hostname, vendor)
-                
+
                 devices.append(
                     {
                         "ip_address": ip,
@@ -261,7 +255,7 @@ def _discover_arp() -> list[dict[str, Any]]:
                 )
     except (OSError, subprocess.TimeoutExpired, Exception) as e:
         logger.warning("ARP discovery failed: %s", e)
-    
+
     return devices
 
 
@@ -272,7 +266,7 @@ def _get_hostname_from_ip(ip: str) -> str | None:
         socket.setdefaulttimeout(1)
         hostname = socket.gethostbyaddr(ip)[0]
         return hostname
-    except (socket.herror, socket.timeout, OSError):
+    except (TimeoutError, socket.herror, OSError):
         return None
 
 
@@ -303,7 +297,7 @@ def classify_device(hostname: str | None, vendor: str | None, is_gateway: bool =
 
 
 async def _discover_mdns(
-    timeout: float, session: Optional[aiohttp.ClientSession]
+    timeout: float, session: aiohttp.ClientSession | None
 ) -> list[dict[str, Any]]:
     """Discover devices via mDNS/SDREF.
 
@@ -317,18 +311,18 @@ async def _discover_mdns(
 
 
 async def _discover_ssdp(
-    timeout: float, session: Optional[aiohttp.ClientSession]
+    timeout: float, session: aiohttp.ClientSession | None
 ) -> list[dict[str, Any]]:
     """Discover devices via SSDP (Simple Service Discovery Protocol).
 
     SSDP M-SEARCH requests target 239.255.255.250:1900.
     """
     devices: list[dict[str, Any]] = []
-    
+
     try:
         if session is None:
             session = aiohttp.ClientSession()
-        
+
         # SSDP M-SEARCH request
         search_request = (
             "M-SEARCH * HTTP/1.1\r\n"
@@ -338,18 +332,18 @@ async def _discover_ssdp(
             'ST: ssdp:all\r\n'
             "\r\n"
         )
-        
+
         # Send to multicast address
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(timeout)
         sock.bind(("", 0))
-        
+
         # Set TTL for multicast
         sock.ttl = 2
-        
+
         # Send M-SEARCH
         sock.sendto(search_request.encode("utf-8"), ("239.255.255.250", 1900))
-        
+
         # Receive responses
         responses: list[tuple[str, str]] = []
         try:
@@ -360,11 +354,11 @@ async def _discover_ssdp(
                     responses.append(response)
                 except Exception:
                     pass
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         finally:
             sock.close()
-        
+
         # Parse SSDP responses
         for response in responses:
             lines = response.split("\r\n")
@@ -373,14 +367,10 @@ async def _discover_ssdp(
                 if ":" in line:
                     key, value = line.split(":", 1)
                     headers[key.strip()] = value.strip()
-            
-            # Extract USN and Location
-            usn = headers.get("USN", "")
+
+            # Extract Location header (USN is not needed for inventory)
             location = headers.get("LOCATION", "")
-            
-            # Parse device ID from USN
-            device_id = usn.replace("uuid:", "").replace("::*", "") if usn else ""
-            
+
             # Extract host from Location header
             host = ""
             if location:
@@ -390,13 +380,14 @@ async def _discover_ssdp(
                     host = parsed.hostname or ""
                 except Exception:
                     pass
-            
+
             if host:
-                # Resolve hostname
+                # Resolve hostname. SSDP does not provide a MAC address; leave it
+                # to ARP/other discovery methods instead of guessing.
                 hostname = await _resolve_hostname(host)
-                mac = _get_mac_from_hostname(hostname) if hostname else None
+                mac = None
                 vendor = lookup_vendor(mac) if mac else "Unknown"
-                
+
                 devices.append(
                     {
                         "ip_address": host,
@@ -409,12 +400,12 @@ async def _discover_ssdp(
                 )
     except Exception as e:
         logger.warning("SSDP discovery failed: %s", e)
-    
+
     return devices
 
 
 async def _discover_dhcp(
-    timeout: float, session: Optional[aiohttp.ClientSession]
+    timeout: float, session: aiohttp.ClientSession | None
 ) -> list[dict[str, Any]]:
     """Discover devices via DHCP client leases.
 
@@ -426,29 +417,21 @@ async def _discover_dhcp(
 
 
 async def _discover_icmp(
-    timeout: float, session: Optional[aiohttp.ClientSession]
+    timeout: float, session: aiohttp.ClientSession | None
 ) -> list[dict[str, Any]]:
     """Discover devices via ICMP ping sweep.
 
     Pings common local subnet addresses to detect online hosts.
     """
     devices: list[dict[str, Any]] = []
-    
+
     try:
-        import platform
-        
-        # Determine ping command based on OS
-        if platform.system() == "Windows":
-            ping_cmd = ["ping", "-n", "1", "-w", str(int(timeout * 1000))]
-        else:
-            ping_cmd = ["ping", "-c", "1", "-W", str(int(timeout))]
-        
-        # Determine subnet
-        # For now, skip - would need subnet determination
+        # Subnet determination is intentionally not guessed here; active ICMP
+        # sweeping must stay scoped to the configured lab allowlist.
         logger.debug("ICMP discovery skipped (requires subnet determination)")
     except Exception as e:
         logger.warning("ICMP discovery failed: %s", e)
-    
+
     return devices
 
 
@@ -464,7 +447,7 @@ async def _resolve_hostname(host: str) -> str | None:
             return socket.gethostbyaddr(host)[0]
         except socket.herror:
             return host
-    except socket.error:
+    except OSError:
         # It's a hostname, try forward DNS
         try:
             return socket.gethostbyname(host)
@@ -476,11 +459,10 @@ async def _resolve_hostname(host: str) -> str | None:
 # Convenient synchronous wrapper for single-use discovery
 def discover_lan_devices_sync(timeout: float = 5.0) -> list[dict[str, Any]]:
     """Synchronous wrapper for LAN device discovery.
-    
+
     Runs the async discovery function in a new event loop.
     """
-    import asyncio
-    
+
     try:
         loop = asyncio.get_running_loop()
         # If we're already in an async context, use create_task

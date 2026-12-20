@@ -31,13 +31,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger("sentinel.service")
 
@@ -290,7 +289,7 @@ def get_status() -> dict[str, Any]:
 # Windows service framework (pywin32)
 # ---------------------------------------------------------------------------
 
-_SERVICE_CONFIG_PATH: Optional[Path] = None
+_SERVICE_CONFIG_PATH: Path | None = None
 _SERVICE_START_TYPE: str = "auto"
 
 
@@ -439,6 +438,14 @@ if _WIN32_SERVICE:
                 )
             self.ReportServiceStatus(win32service.SERVICE_RUNNING)
             backoff = 2.0
+
+            def _target(cfg: Any, hold: dict[str, Any], res: dict[str, Any]) -> None:
+                try:
+                    res["code"] = self._run_runtime_once(cfg, hold)
+                except Exception as exc:  # pragma: no cover - runtime failure
+                    res["error"] = str(exc)
+                    logger.exception("agent runtime failed inside service")
+
             while not self._stop_requested.is_set():
                 try:
                     config = self._load_config()
@@ -450,14 +457,12 @@ if _WIN32_SERVICE:
                 holder: dict[str, Any] = {}
                 result: dict[str, Any] = {}
 
-                def _target() -> None:
-                    try:
-                        result["code"] = self._run_runtime_once(config, holder)
-                    except Exception as exc:  # pragma: no cover - runtime failure
-                        result["error"] = str(exc)
-                        logger.exception("agent runtime failed inside service")
-
-                thread = threading.Thread(target=_target, name="sentinel-agent-runtime", daemon=True)
+                thread = threading.Thread(
+                    target=_target,
+                    args=(config, holder, result),
+                    name="sentinel-agent-runtime",
+                    daemon=True,
+                )
                 thread.start()
                 started = time.monotonic()
 

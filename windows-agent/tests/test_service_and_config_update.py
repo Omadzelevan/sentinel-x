@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
@@ -9,11 +8,11 @@ import pytest
 from sentinel_agent import service
 from sentinel_agent.config import AgentConfig
 from sentinel_agent.errors import ConfigError
-from sentinel_agent.rpc import AgentRPC
-from sentinel_agent.ws_client import AgentRuntime
 from sentinel_agent.monitor import Monitor
+from sentinel_agent.rpc import AgentRPC
 from sentinel_agent.safety import PathJail
 from sentinel_agent.sessions import SessionManager
+from sentinel_agent.ws_client import AgentRuntime
 from tests.helpers import VALID_KEY, FakeConsent, make_config
 
 

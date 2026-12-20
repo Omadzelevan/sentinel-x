@@ -2,8 +2,10 @@
  * SENTINEL X passive sensor firmware for ESP32-S3 N16R8.
  *
  * Board: ESP32-S3, 16 MB flash, 8 MB PSRAM, 2.4 GHz Wi-Fi, Bluetooth LE.
- * Framework: Arduino-ESP32 core 3.x (ESP-IDF 5.x), ArduinoJson 6.x,
+ * Framework: Arduino-ESP32 core 3.x (ESP-IDF 5.x) or 4.x, ArduinoJson 6.x,
  *            WebSockets by Markus Sattler (Links2004) 2.4.x/2.7.x.
+ *            Both the legacy BLEDevice API (3.x) and the unified BLE API
+ *            (4.x) are supported; see firmware/arduino/README.md.
  *
  * Security posture:
  *   - Passive monitoring only: it scans Wi-Fi beacons and BLE advertisements.
@@ -27,18 +29,39 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_idf_version.h>
+#include <esp_arduino_version.h>
 #include <esp_task_wdt.h>
+#include <mbedtls/build_info.h>
 #include <mbedtls/pk.h>
-#include <mbedtls/sha256.h>
 #include <mbedtls/base64.h>
 
+// Arduino-ESP32 core 4.x uses mbedTLS 4.x (PSA Crypto) and the new unified BLE
+// API; core 3.x uses mbedTLS 3.x and the BLEDevice API. This sketch builds
+// against both, and the exact core versions verified are documented in
+// firmware/arduino/README.md.
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 4
+#define SENTINEL_CORE_V4 1
+#else
+#define SENTINEL_CORE_V4 0
+#endif
+
+#if SENTINEL_CORE_V4
+#include <psa/crypto.h>
+#endif
+
+// config.h must precede the optional BLE includes because it controls
+// SENTINEL_ENABLE_BLE.
+#include "config.h"
+
 #if SENTINEL_ENABLE_BLE
+#if SENTINEL_CORE_V4
+#include <BLE.h>
+#else
 #include <BLEDevice.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
 #endif
-
-#include "config.h"
+#endif
 
 #ifndef BOARD_NAME
 #define BOARD_NAME "esp32-s3-devkitc-1-n16r8"
@@ -142,7 +165,11 @@ static uint32_t lastWifiScanAt = 0;
 static bool wifiScanRequested = false;
 
 #if SENTINEL_ENABLE_BLE
+#if SENTINEL_CORE_V4
+static BLEScan bleScan;
+#else
 static BLEScan *bleScan = nullptr;
+#endif
 static bool bleInitialized = false;
 static bool bleScanInProgress = false;
 static uint32_t bleScanStartedAt = 0;
@@ -150,9 +177,14 @@ static uint32_t lastBleScanAt = 0;
 static bool bleScanRequested = false;
 #endif
 
-// OTA state
+// OTA state. The OTA task only downloads/verifies/writes flash; the loop task
+// owns every WebSocket call and sends the result event, so WebSocketsClient is
+// never touched concurrently from two tasks.
 static volatile bool otaRunning = false;
 static bool otaTaskActive = false;
+static volatile bool otaResultReady = false;
+static volatile bool otaResultSuccess = false;
+static char otaResultMessage[160] = {0};
 
 // Wi-Fi link state
 static bool wifiWasConnected = false;
@@ -392,6 +424,16 @@ static void storeBleResult(const String &address, const String &name, int rssi,
   snprintf(entry.type, sizeof(entry.type), "%s", "advertisement");
 }
 
+#if SENTINEL_CORE_V4
+static void recordBleAdvertisement(const BLEAdvertisedDevice &device) {
+  if (!cfg.bleEnabled) return;
+  String address = device.getAddress().toString();
+  String name = device.getName();
+  if (name.length() > 32) name = name.substring(0, 32);
+  uint8_t addressType = static_cast<uint8_t>(device.getAddressType());
+  storeBleResult(address, name, device.getRSSI(), addressType);
+}
+#else
 class SentinelBleCallbacks : public BLEAdvertisedDeviceCallbacks {
   void onResult(BLEAdvertisedDevice device) override {
     if (!cfg.bleEnabled) return;
@@ -404,9 +446,37 @@ class SentinelBleCallbacks : public BLEAdvertisedDeviceCallbacks {
 };
 
 static SentinelBleCallbacks bleCallbacks;
+#endif
+
+static void stopBleScan() {
+  if (bleScanInProgress) {
+#if SENTINEL_CORE_V4
+    bleScan.stop();
+#else
+    bleScan->stop();
+#endif
+    bleScanInProgress = false;
+  }
+}
 
 static void initBle() {
   if (bleInitialized || !cfg.bleEnabled) return;
+#if SENTINEL_CORE_V4
+  BTStatus beginStatus = BLE.begin("");
+  if (!beginStatus) {
+    Serial.printf("BLE init failed: %s\n", beginStatus.toString());
+    return;
+  }
+  bleScan = BLE.getScan();
+  if (!bleScan) {
+    Serial.println("BLE scan object unavailable");
+    return;
+  }
+  bleScan.onResult(recordBleAdvertisement);
+  bleScan.setActiveScan(false);  // passive scan only
+  bleScan.setInterval(100);
+  bleScan.setWindow(80);
+#else
   BLEDevice::init("");
   bleScan = BLEDevice::getScan();
   if (bleScan == nullptr) {
@@ -417,6 +487,7 @@ static void initBle() {
   bleScan->setActiveScan(false);  // passive scan only
   bleScan->setInterval(100);
   bleScan->setWindow(80);
+#endif
   bleInitialized = true;
   Serial.println("BLE passive scanner initialized");
 }
@@ -424,13 +495,20 @@ static void initBle() {
 static void startBleScan() {
   if (!cfg.bleEnabled) return;
   if (!bleInitialized) initBle();
-  if (!bleInitialized || bleScan == nullptr || bleScanInProgress) return;
+  if (!bleInitialized || !bleScan || bleScanInProgress) return;
   bleResultCount = 0;
-  bleScan->clearResults();
   // duration=0 starts scanning and returns immediately (non-blocking); we stop
   // it explicitly after bleScanWindowS in serviceBle().
+#if SENTINEL_CORE_V4
+  bleScan.clearResults();
+  bleScan.start(0, false);
+  bool started = bleScan.isScanning();
+#else
+  bleScan->clearResults();
   bleScan->start(0, false);
-  if (bleScan->isScanning()) {
+  bool started = bleScan->isScanning();
+#endif
+  if (started) {
     bleScanInProgress = true;
     bleScanStartedAt = millis();
     bleScanRequested = false;
@@ -445,8 +523,7 @@ static void serviceBle(uint32_t now) {
   if (!bleInitialized || !cfg.bleEnabled) return;
   if (bleScanInProgress) {
     if (now - bleScanStartedAt >= cfg.bleScanWindowS * 1000UL) {
-      bleScan->stop();
-      bleScanInProgress = false;
+      stopBleScan();
       Serial.printf("BLE passive scan complete: %u advertisement(s)\n",
                     static_cast<unsigned>(bleResultCount));
     }
@@ -634,10 +711,7 @@ static void handleConfigUpdate(const JsonObjectConst &config, bool force) {
 
 #if SENTINEL_ENABLE_BLE
   if (!bleWasEnabled && cfg.bleEnabled) initBle();
-  if (bleWasEnabled != cfg.bleEnabled && bleScanInProgress) {
-    bleScan->stop();
-    bleScanInProgress = false;
-  }
+  if (bleWasEnabled != cfg.bleEnabled) stopBleScan();
 #endif
   Serial.printf("Config update applied=%s force=%s\n", applied ? "true" : "false",
                 force ? "true" : "false");
@@ -727,7 +801,11 @@ static void otaTask(void *parameter) {
   String signatureHex;
   uint8_t digest[32];
   bool hasherReady = false;
+#if SENTINEL_CORE_V4
+  psa_hash_operation_t sha = PSA_HASH_OPERATION_INIT;
+#else
   mbedtls_sha256_context sha;
+#endif
 
   // Format: "<https-url>\n<sha256-hex>\n<signature-hex>"
   int nl1 = url.indexOf('\n');
@@ -767,9 +845,13 @@ static void otaTask(void *parameter) {
         if (!Update.begin(contentLength > 0 ? static_cast<size_t>(contentLength) : UPDATE_SIZE_UNKNOWN)) {
           snprintf(errorMsg, sizeof(errorMsg), "Update.begin failed: %s", Update.errorString());
         } else {
+#if SENTINEL_CORE_V4
+          if (psa_hash_setup(&sha, PSA_ALG_SHA_256) == PSA_SUCCESS) hasherReady = true;
+#else
           mbedtls_sha256_init(&sha);
           mbedtls_sha256_starts(&sha, 0);
           hasherReady = true;
+#endif
           WiFiClient *stream = http.getStreamPtr();
           uint8_t buffer[2048];
           uint32_t lastData = millis();
@@ -779,7 +861,14 @@ static void otaTask(void *parameter) {
               size_t toRead = min(available, sizeof(buffer));
               int readLen = stream->readBytes(buffer, toRead);
               if (readLen > 0) {
+#if SENTINEL_CORE_V4
+                if (psa_hash_update(&sha, buffer, static_cast<size_t>(readLen)) != PSA_SUCCESS) {
+                  snprintf(errorMsg, sizeof(errorMsg), "SHA-256 update failed");
+                  break;
+                }
+#else
                 mbedtls_sha256_update(&sha, buffer, static_cast<size_t>(readLen));
+#endif
                 if (Update.write(buffer, static_cast<size_t>(readLen)) != static_cast<size_t>(readLen)) {
                   snprintf(errorMsg, sizeof(errorMsg), "flash write failed: %s", Update.errorString());
                   break;
@@ -804,9 +893,23 @@ static void otaTask(void *parameter) {
     }
   }
 
-  if (hasherReady) {
+  if (hasherReady && errorMsg[0] == '\0') {
+#if SENTINEL_CORE_V4
+    size_t digestLen = 0;
+    if (psa_hash_finish(&sha, digest, sizeof(digest), &digestLen) != PSA_SUCCESS ||
+        digestLen != sizeof(digest)) {
+      snprintf(errorMsg, sizeof(errorMsg), "SHA-256 finalization failed");
+    }
+#else
     mbedtls_sha256_finish(&sha, digest);
     mbedtls_sha256_free(&sha);
+#endif
+  } else if (hasherReady) {
+#if SENTINEL_CORE_V4
+    psa_hash_abort(&sha);
+#else
+    mbedtls_sha256_free(&sha);
+#endif
   }
 
   if (errorMsg[0] == '\0') {
@@ -829,19 +932,31 @@ static void otaTask(void *parameter) {
   }
 
   if (errorMsg[0] == '\0') {
+    otaResultSuccess = true;
+    otaResultMessage[0] = '\0';
+  } else {
+    Serial.printf("OTA failed: %s\n", errorMsg);
+    otaResultSuccess = false;
+    snprintf(otaResultMessage, sizeof(otaResultMessage), "%s", errorMsg);
+  }
+  otaResultReady = true;  // published last; loop task consumes the result
+  otaTaskActive = false;
+  vTaskDelete(nullptr);
+}
+
+// Runs only in the Arduino loop task (same task that calls socketClient.loop()).
+static void serviceOtaResult() {
+  if (!otaResultReady) return;
+  if (otaResultSuccess) {
     Serial.println("OTA verified and written; rebooting");
     sendEvent("high", "ota.applied", "Firmware update applied",
               "Signed firmware verified (SHA-256 + signature) and written; device is rebooting.");
     delay(500);
     esp_restart();
-  } else {
-    Serial.printf("OTA failed: %s\n", errorMsg);
-    sendEvent("medium", "ota.failed", "Firmware update rejected", errorMsg);
   }
-
+  sendEvent("medium", "ota.failed", "Firmware update rejected", otaResultMessage);
   otaRunning = false;
-  otaTaskActive = false;
-  vTaskDelete(nullptr);
+  otaResultReady = false;
 }
 
 static void handleOtaUpdate(const JsonObjectConst &data) {
@@ -1058,6 +1173,7 @@ void setup() {
 void loop() {
   uint32_t now = millis();
   feedWatchdog();
+  serviceOtaResult();
 
   serviceWifi(now);
   bool wifiConnected = (WiFi.status() == WL_CONNECTED);
@@ -1070,10 +1186,7 @@ void loop() {
       wifiScanInProgress = false;
       wifiScanRequested = false;
 #if SENTINEL_ENABLE_BLE
-      if (bleScanInProgress) {
-        bleScan->stop();
-        bleScanInProgress = false;
-      }
+      stopBleScan();
       bleScanRequested = false;
 #endif
       WiFi.scanDelete();

@@ -71,6 +71,11 @@ function getSnapshot(): ClientPreferences {
   return snapshot;
 }
 
+/** Non-hook accessor for the current preference snapshot (tests, event handlers). */
+export function getClientPreferences(): ClientPreferences {
+  return snapshot;
+}
+
 export function useClientPreferences(): ClientPreferences {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

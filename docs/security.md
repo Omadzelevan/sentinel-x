@@ -14,8 +14,9 @@ SENTINEL X does not implement, and will not accept patches that add:
   real services (the brute-force exercise is limited to a **local mock login
   service** started for the lab);
 - exploitation, payload delivery, shellcode, reverse shells;
-- persistence (no scheduled tasks, run keys, services or startup folders),
-  stealth, process hiding, log tampering or AV/EDR evasion;
+- hidden persistence, stealth, process hiding, log tampering or AV/EDR
+  evasion. A **visible, operator-selected** Windows Service is supported and
+  documented below; it is never hidden and auto-start is an explicit opt-in;
 - hidden or silent installation of the Windows agent.
 
 Anything that cannot be implemented safely is documented as out of scope rather
@@ -81,11 +82,15 @@ never show stale presence.
 - **TLS verification on**: certificate verification is never disabled;
   `allow_insecure_ws=true` is an explicit local edit for a loopback HTTP lab and
   is logged as an insecure mode.
-- **Explicit install + consent**: installed manually by the operator; no
-  autostart, service, scheduled task or hidden mode is created. Remote
-  screen/terminal/file sessions require a modal on-host consent dialog and are
-  denied after 60 s without an answer. Unattended/headless runs deny remote
-  sessions.
+- **Explicit install + consent**: installed manually by the operator. An
+  interactive agent creates no persistence. The optional visible Windows
+  Service (`SentinelXAgent`) is registered only when explicitly selected in the
+  installer, CLI or dashboard RPC; `autostart` is an unchecked opt-in in the
+  installer (`start= demand` by default). Remote screen/terminal/file sessions
+  require a modal on-host consent dialog (console-session message box via
+  `WTSSendMessageW` when running as a service) and are denied after 60 s
+  without an answer. Unattended/headless runs and session-0 services with no
+  logged-in console user deny remote sessions.
 - **Visible presence**: an always-on-top status window shows connection state,
   active sessions and file roots.
 - **Emergency stop**: `Ctrl+Alt+End`, the window button and Ctrl+C immediately
@@ -110,16 +115,24 @@ never show stale presence.
   process termination and session decision is reported to the backend as a
   security event, and the backend writes its own audit rows for operator calls.
 
-### 2.4 ESP32-S3 firmware (`firmware/`)
+### 2.4 ESP32-S3 firmware (`firmware/arduino/SentinelX/`)
 
-> Implemented in Phase 5. Board profiles are configurable; no GPIO is hardcoded.
+> Implemented as an Arduino-ESP32 3.x/4.x sketch for ESP32-S3 N16R8; compiled
+> cleanly with `arduino-cli` and core 4.0.0 on Linux but **not yet flashed/run
+> on physical hardware** in this workspace. See `firmware/arduino/README.md`.
 
-- Device key is provisioned once and stored in NVS; the device connects to the
-  backend over WSS only.
-- Radio use is passive/standard: `esp_wifi_scan_start` and NimBLE observer scans.
-  No monitor-mode injection, deauth, beacon spam or third-party GATT reads.
-- Active subnet discovery is limited to the connected subnet and to targets the
-  backend allowlist accepts.
+- Device key, Wi-Fi credentials, backend URL and CA certificate live in the
+  git-ignored `config.h`; runtime settings (intervals, BLE toggle, Wi-Fi
+  credentials) are persisted in NVS namespace `sentinelx`. The device connects
+  to the backend over WSS only (`X-Device-Key` header), with mandatory CA
+  validation for `wss://`.
+- Radio use is passive only: asynchronous passive Wi-Fi scans
+  (`WiFi.scanNetworks(async, show_hidden, passive, ...)`) and passive BLE
+  scanning (`setActiveScan(false)`). No monitor-mode injection, deauth, beacon
+  spam or third-party GATT reads.
+- OTA updates are accepted only over HTTPS after both the SHA-256 digest and
+  the digital signature verified against `OTA_PUBLIC_KEY_PEM` match; otherwise
+  the update is aborted before the boot partition is switched.
 
 ## 3. Lab allowlist — how scope is enforced
 

@@ -1,50 +1,49 @@
-# ESP32-S3 firmware (Phase 5 — serial bring-up implemented)
+# ESP32-S3 firmware
 
-Firmware for the SENTINEL X handheld. A serial-only `none` ESP-IDF profile is
-implemented for safe board bring-up. The generic ESP32-S3 firmware now includes
-menuconfig Wi-Fi settings, backend WebSocket URI/key configuration, a passive
-Wi-Fi station scan, hello/telemetry/pong frames and reconnect handling.
-Display, LVGL, buttons and exact board GPIO modules remain hardware-dependent
-until exact parts and wiring are confirmed. The module breakdown and
-board-profile contract are in
-[`../docs/architecture.md`](../docs/architecture.md) and
-[`../docs/hardware.md`](../docs/hardware.md).
+The production-target firmware is the **Arduino sketch** in
+[`arduino/SentinelX/SentinelX.ino`](arduino/SentinelX/SentinelX.ino) for an
+**ESP32-S3 N16R8** board (16 MB flash, 8 MB PSRAM, 2.4 GHz Wi-Fi, Bluetooth LE)
+using the Arduino-ESP32 core 3.x or 4.x (the sketch supports both the legacy
+`BLEDevice` API / mbedTLS 3 and the unified BLE API / PSA Crypto in core 4.x).
 
-Planned layout:
+Start with [`arduino/README.md`](arduino/README.md) for libraries, board
+settings, configuration, OTA signing and verification status.
+
+## Capabilities
+
+- Passive 2.4 GHz Wi-Fi scanning (no injection/deauth) using asynchronous
+  `WiFi.scanNetworks`.
+- Passive BLE scanning (`setActiveScan(false)`; no scan requests).
+- Outbound-only WSS client to `/ws/device` with `X-Device-Key`; mandatory CA
+  validation for `wss://` (`BACKEND_CA_CERT`).
+- `hello` / `hello.ack`, periodic `telemetry`, `ping` / `pong`,
+  `scan.request`, `ble.scan.request`, `config.update` / `config.ack`.
+- Runtime settings persisted in NVS namespace `sentinelx`.
+- Task watchdog, non-blocking reconnect backoff and signed OTA (HTTPS +
+  SHA-256 + public-key signature verification before `Update.end(true)`).
+
+## Files
 
 ```
 firmware/
-├── CMakeLists.txt
-├── sdkconfig.defaults
-├── main/                  app_main, event loop wiring
-├── boards/                board_select.c + profiles (none, devkitc_st7789, tdisplay_s3)
-├── components/
-│   ├── board/             board_profile.h, selection from Kconfig
-│   ├── display/           LVGL port + dark SOC theme
-│   ├── input/             buttons / encoder / touch abstraction
-│   ├── wifi/              station connect + passive scan
-│   ├── bluetooth/         NimBLE observer scan
-│   ├── scanner/           scan scheduling + result formatting
-│   ├── device/            identity, NVS-stored device key
-│   ├── security/          safe-radio guards, key storage
-│   ├── api_client/        HTTPS REST (registration / status)
-│   ├── ws_client/         WSS to `/ws/device` (hello, telemetry, event, heartbeat)
-│   ├── event_logger/      bounded ring buffer of events
-│   └── settings/          persisted user settings
-└── README.md
+├── README.md                          this overview
+└── arduino/
+    ├── README.md                      build, flash, OTA and verification guide
+    └── SentinelX/
+        ├── SentinelX.ino              firmware sketch
+        └── config.example.h           copy to git-ignored config.h and fill in
 ```
 
-Rules the implementation will be verified against:
+## Verification status
 
-- **No hardcoded GPIO numbers**: every pin comes from the selected board profile
-  (`firmware/boards/<profile>/board_profile.h`). The default `none` profile
-  builds with only the serial console. Unknown combinations fail at compile time.
-- Passive/standard radio use only: `esp_wifi_scan_start` and NimBLE observer
-  scans. No monitor-mode injection, deauthentication, beacon flooding or
-  evil-twin. No pairing or GATT reads of third-party devices.
-- Connects to the backend as a client (outbound WSS) with its device key in the
-  `X-Device-Key` header; never listens for inbound connections.
-- No fake values: battery shows "USB / unknown" when no sensing is configured.
+The sketch compiles cleanly on Linux with `arduino-cli` and Arduino-ESP32
+4.0.0 for the ESP32-S3 N16R8 target (16 MB flash, OPI PSRAM, OTA partition
+scheme). It has **not** been flashed or run on a physical ESP32-S3 N16R8 board
+in this workspace. Before claiming hardware readiness, follow the checklist in
+[`arduino/README.md`](arduino/README.md#verification-status).
 
-The hardware information still needed before finalising pins/drivers is listed
-in `docs/hardware.md`. See `TODO.md` (Phase 5).
+## Legacy ESP-IDF tree
+
+The `firmware/components/`, `firmware/main/` and `firmware/sdkconfig.defaults`
+files are early bring-up scaffolding from the first design phase. They are not
+the production firmware path; use the Arduino sketch above.

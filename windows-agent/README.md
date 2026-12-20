@@ -3,8 +3,11 @@
 Outbound-only WSS client for monitoring and **consented** remote administration
 of an authorised lab workstation. Implemented and tested in Phase 3.
 
-> **Authorised lab use only.** The agent has no persistence, stealth,
-> keylogging, credential harvesting, AV-evasion or arbitrary-command features.
+> **Authorised lab use only.** The interactive agent creates no persistence.
+> The optional visible `SentinelXAgent` Windows Service is registered only by
+> explicit operator choice (auto-start is an unchecked opt-in) and is visible
+> in Services and Task Manager. There is no stealth, keylogging, credential
+> harvesting, AV-evasion or arbitrary-command functionality.
 
 ## What it does
 
@@ -23,7 +26,7 @@ of an authorised lab workstation. Implemented and tested in Phase 3.
 | Visible presence | Always-on-top status window (connection, sessions, file roots) with an Emergency Disconnect button; closing it asks for confirmation. |
 | Emergency stop | `Ctrl+Alt+End` global hotkey and the window button close the socket immediately and stop all sessions. |
 | Configuration | One JSON file with the API key; ACL-restricted to the current user, SYSTEM and Administrators (`icacls /inheritance:r`). No secret is logged. |
-| Installation | Manual/interactive via `init`, or explicit Windows Service via the installer / `service install` / dashboard RPC. Auto-start at boot is an explicit opt-in; no hidden persistence. |
+| Installation | Manual/interactive via `init`, or explicit visible Windows Service via the installer / `service install` / dashboard RPC. Auto-start at boot is an explicit unchecked opt-in in the installer; the service is visible in Services/Task Manager and there is no hidden persistence. |
 
 Not implemented here (Phase 6): active port/vuln/brute-force scans. The agent
 answers those methods with `unsupported_method` rather than fabricating results.

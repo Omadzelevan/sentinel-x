@@ -7,7 +7,7 @@ Owner-operated security monitoring and consented remote administration platform:
   legitimate **Sentinel-X Agent** Windows Service (`SentinelXAgent`) with
   auto-start opt-in, crash recovery, DPAPI-protected config and remote
   start/stop/restart/disable/enable controls from the dashboard.
-- **ESP32-S3 N16R8 sensor firmware** (Arduino-ESP32 3.x): passive 2.4 GHz
+- **ESP32-S3 N16R8 sensor firmware** (Arduino-ESP32 3.x/4.x): passive 2.4 GHz
   Wi-Fi and BLE scanning, NVS configuration, WSS with CA validation, remote
   `config.update`/`config.ack`, task watchdog, auto-reconnect and signed
   HTTPS OTA. Passive only — no deauth, jamming, injection or exploits.
@@ -30,11 +30,11 @@ Owner-operated security monitoring and consented remote administration platform:
 | Area | State |
 |---|---|
 | Backend (FastAPI, SQLite, JWT/RBAC, WS, tests) | ✅ Implemented; **118 tests pass** on Linux |
-| Windows agent (monitoring, remote sessions) | ✅ Implemented; agent tests pass on Linux (`--ignore=tests/test_safety.py`; Windows-only tests skipped) |
+| Windows agent (monitoring, remote sessions) | ✅ Implemented; **44 tests pass, 2 skipped** on Linux (`--ignore=tests/test_safety.py`; Windows-only tests skipped) |
 | Windows Service mode (SCM, DPAPI, RPC control) | ✅ Code written; platform-guarded tests pass; **not run on real Windows/SCM in this workspace** |
 | Installer v1.1.0 (`installer/SENTINEL-X.iss`) | ✅ Rewritten; **not compiled with Inno Setup or installed on Windows here** (no Windows/ISCC) |
-| Dashboard (13 pages, live WS, production build) | ✅ `npm run build` and 2 vitest tests pass; pages for Threat Detection & Defense, service controls, remote config, Wi-Fi/BLE stats |
-| ESP32-S3 firmware (Arduino sketch) | ✅ Rewritten for passive Wi-Fi/BLE, NVS, TLS, OTA; **not compiled/flashed on hardware here** (no ESP32 toolchain/board) |
+| Dashboard (13 pages, live WS, production build) | ✅ `npm run build` and **9 vitest tests** pass; lazy-loaded routes; pages for Threat Detection & Defense, service controls, remote config, Wi-Fi/BLE stats |
+| ESP32-S3 firmware (Arduino sketch) | ✅ Passive Wi-Fi/BLE, NVS, TLS, signed OTA; **compiled cleanly with `arduino-cli` + Arduino-ESP32 4.0.0** (core 3.x compatibility branch included, only 4.0.0 compile-verified here); **not flashed/run on physical hardware here** |
 | Public HTTPS/WSS | ✅ Proxy templates (`deploy/`) + config docs (`docs/remote-access.md`); live public domain/tunnel not tested (no credentials/domain) |
 | LAN discovery, threat detection, defense recommendations | ✅ Backend logic + tests; depends on connected agent/sensor for live data |
 | E2E lab smoke (`scripts/smoke_e2e.py`) | ✅ Passed on Linux (backend + real agent socket: monitoring, screen frame, terminal, files, events) |
@@ -110,12 +110,16 @@ cd ..\windows-agent
 # Linux: all pass; Windows-only safety/DPAPI tests run on Windows
 
 cd ..\dashboard
-npm test                                     # vitest
+npm test                                     # vitest (9 tests)
 npm run build                                # type-check + production bundle
 
 cd ..\..                                     # repo root
 .\.venv\Scripts\python scripts\smoke_e2e.py  # real backend + agent socket E2E
 ```
+
+On Linux/macOS a single script runs all four verification steps:
+`./scripts/verify.sh`. The same checks run in GitHub Actions
+(`.github/workflows/ci.yml`).
 
 Windows deployment uses `installer/build.ps1` → `dist\SENTINEL-X-Setup.exe`;
 see [`installer/README.md`](installer/README.md). Public connectivity setup is
@@ -216,7 +220,7 @@ Details: [`dashboard/README.md`](dashboard/README.md).
 ## ESP32-S3 firmware
 
 `firmware/arduino/SentinelX/SentinelX.ino` targets ESP32-S3 N16R8 (16 MB flash,
-8 MB PSRAM) with Arduino-ESP32 core 3.x, ArduinoJson 6.x and WebSockets by
+8 MB PSRAM) with Arduino-ESP32 core 3.x/4.x, ArduinoJson 6.x and WebSockets by
 Markus Sattler. Copy `config.example.h` to git-ignored `config.h`, set 2.4 GHz
 Wi-Fi defaults, `wss://.../ws/device`, device key and CA certificate. Remote
 config keys: `telemetry_interval_s`, `wifi_scan_interval_s`,
@@ -239,6 +243,8 @@ Setup, OTA signing commands and unverified-hardware caveats:
 | [`docs/security.md`](docs/security.md) | controls, allowlist, non-capabilities, deployment checklist |
 | [`docs/esp32-connection.md`](docs/esp32-connection.md) | device registration, `/ws/device` protocol, simulator |
 | [`installer/README.md`](installer/README.md) | installer tasks, config paths, upgrade/uninstall, Windows verification steps |
+| [`docs/submission-guide.md`](docs/submission-guide.md) | submission/demo script, one-command verification, known limitations, defense checklist |
+| [`docs/development-plan.md`](docs/development-plan.md) | prioritized remaining work and acceptance criteria |
 | [`TODO.md`](TODO.md) | live task list and verification status |
 
 ## License / use

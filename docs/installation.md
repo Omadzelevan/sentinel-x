@@ -5,21 +5,25 @@ WebSocket endpoints, the Windows agent (interactive or Windows Service) with
 monitoring and consented remote sessions, the React dashboard, and the
 ESP32-S3 Arduino firmware for passive Wi-Fi/BLE monitoring. Public HTTPS/WSS
 deployment is covered in [`docs/remote-access.md`](remote-access.md). The
-firmware has not yet been compiled/flashed on real hardware in this workspace;
-see [`firmware/arduino/README.md`](../firmware/arduino/README.md).
+firmware compiles cleanly with `arduino-cli` (Arduino-ESP32 4.0.0) but has not
+yet been flashed on real hardware in this workspace; see
+[`firmware/arduino/README.md`](../firmware/arduino/README.md).
 
 ## 1. Prerequisites
 
 | Component | Requirement |
 |---|---|
 | OS | Windows 10/11, Linux or macOS (development) |
-| Python | 3.12+ (this repo is verified on **3.14.3**) |
+| Python | 3.12+ (verified on 3.13 and 3.14) |
 | OpenSSL | optional, for a local TLS certificate |
 | Disk | < 100 MB for the backend + virtualenv |
+| Node.js | 20+ (verified on 22.14 / 24.14) + npm for the dashboard |
+| ESP32 toolchain | Arduino IDE 2.x or `arduino-cli` with Arduino-ESP32 core 3.x/4.x (only for building the firmware) |
 
-The Windows agent additionally requires Windows 10/11 with Python 3.12+ (this
-repo is verified on 3.14.3). The dashboard requires Node.js 20+ (verified on
-24.14) + npm. ESP-IDF v5.x is only needed to build the firmware.
+The Windows agent additionally requires Windows 10/11 with Python 3.12+ (the
+Linux-compatible agent test subset is verified here on Python 3.13). The
+dashboard requires Node.js 20+ + npm. Arduino-ESP32 core 3.x/4.x (Arduino IDE
+or `arduino-cli`) is only needed to build the firmware.
 
 For an end-user Windows 10/11 x64 install, use the packaged setup described in
 [the Windows installer guide](../installer/README.md); the destination PC does
@@ -162,17 +166,17 @@ cd sentinel-x/windows-agent
 ..\.venv\Scripts\python -m pytest
 ```
 
-Expected: **all passing** on Linux with `--ignore=tests/test_safety.py` (the
-ignored module tests Windows-only filesystem/jail behaviour; one symlink test
-also skips when the account lacks symlink privileges). This includes service
-RPC, config.update handling, machine key-scope config serialization and
-service helper guards.
+Expected on Linux: **44 passed, 2 skipped** with
+`--ignore=tests/test_safety.py` (the ignored module tests Windows-only
+filesystem/jail behaviour; the two skipped tests are Windows/SCM-only). This
+includes service RPC, config.update handling, machine key-scope config
+serialization and service helper guards.
 
 Dashboard:
 
 ```powershell
 cd sentinel-x\dashboard
-npm test          # vitest: 2 passed
+npm test          # vitest: 9 passed
 npm run build     # tsc -b && vite build → dist/
 ```
 
@@ -329,13 +333,13 @@ admin). The dashboard's polling cadence and preferred agent follow the
 
 The production-target firmware is the Arduino sketch in
 `firmware/arduino/SentinelX/` for **ESP32-S3 N16R8** (16 MB flash, 8 MB PSRAM)
-using Arduino-ESP32 core 3.x. It performs non-blocking passive Wi-Fi and BLE
+using Arduino-ESP32 core 3.x/4.x (compile-verified with 4.0.0). It performs non-blocking passive Wi-Fi and BLE
 scanning, persists config in NVS, connects outbound over WSS with CA
 verification, supports remote `config.update` with `config.ack`, reports
 capabilities/sensor status in `hello`, runs a task watchdog, and supports
 signed OTA (`ota.update` relayed by `POST /api/device/{id}/ota` after HTTPS +
-SHA-256 + signature verification). Setup, libraries, signing commands and
-unverified-on-hardware status are documented in
+SHA-256 + signature verification). Setup, libraries, build command, signing
+commands and unverified-on-hardware status are documented in
 [`firmware/arduino/README.md`](../firmware/arduino/README.md).
 
 Protocol-only virtual device (no hardware needed):

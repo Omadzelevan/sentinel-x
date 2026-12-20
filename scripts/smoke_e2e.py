@@ -177,7 +177,9 @@ async def main() -> int:
                 )
                 assert r.status_code == 201, r.text
                 session_id = r.json()["session_id"]
-                assert r.json()["state"] == "pending_consent", r.json()
+                # The harness consent provider may answer before this response is
+                # parsed, so the session can already be active on fast machines.
+                assert r.json()["state"] in ("pending_consent", "active"), r.json()
 
                 async def active():
                     rows = await client.get("/api/remote/sessions", headers=headers)

@@ -6,26 +6,19 @@ and automated defense recommendations based on observed security events.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
-from sqlalchemy import String, and_, cast, func, or_, select
+from sqlalchemy import String, cast, func, select
 
 from app.models import (
-    NetworkDevice,
     SecurityEvent,
-    ScanJob,
     Severity,
 )
 from app.models.base import utcnow
-from app.schemas.security import SecuritySummary
-from app.core.errors import AppError
-from app.services.discovery import lookup_vendor, classify_device
 from app.services.network_devices import normalise_mac
 
 logger = logging.getLogger("backend.threat")
@@ -46,17 +39,17 @@ RISK_SCORES = {
     "deauth_event": 25,           # Deauthentication event
     "suspicious_ap": 30,          # Suspicious access point
     "wpa3_downgrade": 25,         # WPA3 downgrade attempt
-    
+
     # BLE security
     "ble_suspicious_adv": 20,     # Suspicious BLE advertisement
     "ble_impersonation": 30,      # Possible device impersonation
     "ble_unknown_device": 15,     # Unknown BLE device
-    
+
     # LAN security
     "unauthorized_device": 25,    # Unauthorized device on LAN
     "rogue_ap": 35,               # Rogue access point
     "mac_spoofing": 30,           # MAC address spoofing indicator
-    
+
     # General
     "scan_violation": 10,         # Scanner policy violation
     "connection_anomaly": 20,     # Unusual connection pattern
@@ -71,20 +64,20 @@ CRITICAL_THRESHOLD = 80     # Critical risk score
 
 class ThreatAnalyzer:
     """Analyzes security events and computes risk scores."""
-    
+
     def __init__(self, db_session):
         self.db = db_session
-        self.device_risk: Dict[str, int] = defaultdict(int)  # mac -> risk score
-        self.event_correlation: Dict[str, List[Dict]] = defaultdict(list)
-    
+        self.device_risk: dict[str, int] = defaultdict(int)  # mac -> risk score
+        self.event_correlation: dict[str, list[dict]] = defaultdict(list)
+
     def update_from_event(self, event: SecurityEvent) -> None:
         """Update internal risk state from a security event."""
         event_type = event.event_type
         data = event.data or {}
-        
+
         # Score based on event type
         base_score = RISK_SCORES.get(event_type, 5)
-        
+
         # Adjust based on event severity
         severity = event.severity
         if severity == "critical":
@@ -93,7 +86,7 @@ class ThreatAnalyzer:
             base_score *= 1.5
         elif severity == "low":
             base_score *= 0.5
-        
+
         # Extract device info if available
         device_id = data.get("device_id") or data.get("mac_address")
         if device_id:
@@ -102,21 +95,21 @@ class ThreatAnalyzer:
                 self.device_risk[mac] = min(100, self.device_risk[mac] + int(base_score))
                 # Decay risk over time
                 self._decay_risk()
-    
+
     def _decay_risk(self) -> None:
         """Decay risk scores over time (older events matter less)."""
         # In a full implementation, this would consider event timestamps
         # For now, simple decay after 30 minutes
         pass
-    
+
     def get_device_risk(self, mac_address: str) -> dict:
         """Get risk assessment for a specific device."""
         mac = normalise_mac(mac_address)
         if not mac:
             return {"risk_score": 0, "level": "unknown", "factors": []}
-        
+
         score = self.device_risk.get(mac, 0)
-        
+
         if score >= CRITICAL_THRESHOLD:
             level = "critical"
         elif score >= SUSPICIOUS_THRESHOLD:
@@ -125,18 +118,18 @@ class ThreatAnalyzer:
             level = "elevated"
         else:
             level = "low"
-        
+
         # Determine contributing factors
         factors = self._determine_factors(mac, score)
-        
+
         return {
             "risk_score": score,
             "level": level,
             "factors": factors,
             "last_updated": utcnow().isoformat(),
         }
-    
-    def _determine_factors(self, mac: str, score: int) -> List[str]:
+
+    def _determine_factors(self, mac: str, score: int) -> list[str]:
         """Determine contributing risk factors."""
         factors = []
         # This would be more sophisticated in a full implementation
@@ -146,25 +139,21 @@ class ThreatAnalyzer:
         if score >= 75:
             factors.append("high_risk_pattern")
         return factors
-    
-    def correlate_events(self) -> List[Dict[str, Any]]:
+
+    def correlate_events(self) -> list[dict[str, Any]]:
         """Correlate events to identify patterns."""
         correlations = []
-        
-        # Look for time-based patterns
-        now = utcnow()
-        recent_cutoff = now - timedelta(minutes=RECENT_WINDOW_MINUTES)
-        
+
         # Group events by type and correlate
         # This is a stub - full implementation would query the DB
-        
+
         # Example correlation patterns:
         # - Multiple deauth events from same AP
         # - Same device appearing on multiple networks
         # - Pattern of scan violations
-        
+
         return correlations
-    
+
     def assess_threat_level(self, mac_address: str) -> dict:
         """Assess overall threat level for a device from observed events."""
         mac = normalise_mac(mac_address)
@@ -238,14 +227,15 @@ class ThreatAnalyzer:
 
 DEFENSE_RECOMMENDATIONS = {
     "open_network": [
-        "Recommend WPA2-PSK or WPA3 encryption",
-        "Disable open network mode",
+        "Recommend WPA2-AES or WPA3 encryption",
+        "Disable open network mode where possible",
+        "Avoid sending sensitive traffic over open Wi-Fi",
         "Add network to allowlist with authentication",
     ],
     "wep_network": [
-        "Immediately replace WEP with WPA2/WPA3",
-        "Enable network encryption",
-        "Audit connected devices for compromise",
+        "Replace WEP with WPA2-AES or WPA3",
+        "Disable WPS on the access point",
+        "Audit devices that connect to weak networks",
     ],
     "evil_twin_indicator": [
         "Verify AP legitimacy with users",
@@ -262,8 +252,8 @@ DEFENSE_RECOMMENDATIONS = {
     "unauthorized_device": [
         "Identify device ownership",
         "Add to allowlist if legitimate",
-        "Isolate if unauthorized",
-        "Update network access policies",
+        "Isolate only through an authorised router or network manager",
+        "Review wireless access controls",
     ],
     "mac_spoofing": [
         "Verify MAC address authenticity",
@@ -292,22 +282,6 @@ DEFENSE_RECOMMENDATIONS = {
         "Treat duplicate identities as suspicious until verified",
         "Restrict sensitive BLE operations until the device is identified",
     ],
-    "unauthorized_device": [
-        "Identify device ownership",
-        "Add to allowlist if legitimate",
-        "Isolate only through an authorised router or network manager",
-        "Review wireless access controls",
-    ],
-    "open_network": [
-        "Recommend WPA2-AES or WPA3 encryption",
-        "Disable open network mode where possible",
-        "Avoid sending sensitive traffic over open Wi-Fi",
-    ],
-    "wep_network": [
-        "Replace WEP with WPA2-AES or WPA3",
-        "Disable WPS on the access point",
-        "Audit devices that connect to weak networks",
-    ],
 }
 
 DEFAULT_RECOMMENDATIONS = [
@@ -319,9 +293,9 @@ DEFAULT_RECOMMENDATIONS = [
 
 class DefenseEngine:
     """Generates defense recommendations based on threat analysis."""
-    
+
     @staticmethod
-    def get_recommendations(event_type: str, device_info: Optional[dict] = None) -> List[dict]:
+    def get_recommendations(event_type: str, device_info: dict | None = None) -> list[dict]:
         """Get defense recommendations for a given event type."""
         recommendations = DEFENSE_RECOMMENDATIONS.get(event_type, [])
         if not event_type:
@@ -329,9 +303,14 @@ class DefenseEngine:
 
         enhanced = []
         for rec in recommendations:
+            priority = (
+                "high"
+                if event_type in ("evil_twin_indicator", "mac_spoofing", "ble_impersonation")
+                else "medium"
+            )
             enhanced.append({
                 "action": rec,
-                "priority": "high" if event_type in ("evil_twin_indicator", "mac_spoofing", "ble_impersonation") else "medium",
+                "priority": priority,
                 "category": "network_security",
                 "estimated_effort": "low",
             })
@@ -346,7 +325,7 @@ class DefenseEngine:
             })
 
         return enhanced
-    
+
     @staticmethod
     def evaluate_defense_action(
         action: str,
@@ -360,7 +339,7 @@ class DefenseEngine:
             "requires_approval": False,
             "expected_impact": "positive",
         }
-        
+
         # Context-dependent checks
         if action == "isolate_device":
             if context.get("device_type") == "gateway":
@@ -368,12 +347,11 @@ class DefenseEngine:
                 evaluation["reason"] = "Cannot isolate gateway device"
             elif context.get("is_critical infrastructure"):
                 evaluation["requires_approval"] = True
-        
-        elif action == "key_rotation":
-            if not context.get("has_key_manager"):
-                evaluation["feasible"] = False
-                evaluation["reason"] = "Key manager not available"
-        
+
+        elif action == "key_rotation" and not context.get("has_key_manager"):
+            evaluation["feasible"] = False
+            evaluation["reason"] = "Key manager not available"
+
         return evaluation
 
 
@@ -383,19 +361,19 @@ class DefenseEngine:
 
 class Incident:
     """Represents a security incident with correlated events."""
-    
+
     def __init__(self, incident_id: str, title: str, severity: str):
         self.incident_id = incident_id
         self.title = title
         self.severity = severity
-        self.events: List[SecurityEvent] = []
+        self.events: list[SecurityEvent] = []
         self.detected_at = utcnow()
-        self.resolved_at: Optional[datetime] = None
-        self.assigned_to: Optional[str] = None
-        self.defense_actions: List[dict] = []
+        self.resolved_at: datetime | None = None
+        self.assigned_to: str | None = None
+        self.defense_actions: list[dict] = []
         self.risk_score = 0
         self.correlation_key: str = ""
-    
+
     def add_event(self, event: SecurityEvent) -> None:
         """Add a security event to this incident."""
         self.events.append(event)
@@ -403,15 +381,15 @@ class Incident:
             RISK_SCORES.get(event.event_type, 5)
             * (2 if event.severity in ("high", "critical") else 1)
         )
-    
+
     def add_defense_action(self, action: dict) -> None:
         """Add a recommended defense action."""
         self.defense_actions.append(action)
-    
+
     def is_critical(self) -> bool:
         """Check if incident has reached critical risk level."""
         return self.risk_score >= CRITICAL_THRESHOLD
-    
+
     def to_dict(self) -> dict:
         """Convert to dictionary for serialization."""
         return {
@@ -430,11 +408,11 @@ class Incident:
 
 class IncidentManager:
     """Manages security incidents and alerting."""
-    
+
     def __init__(self):
-        self.incidents: Dict[str, Incident] = {}
-        self.active_incidents: Set[str] = set()
-    
+        self.incidents: dict[str, Incident] = {}
+        self.active_incidents: set[str] = set()
+
     def create_incident(
         self,
         title: str,
@@ -447,7 +425,7 @@ class IncidentManager:
         incident.add_event(initial_event)
         self.incidents[incident_id] = incident
         self.active_incidents.add(incident_id)
-        
+
         logger.warning(
             "New security incident created: %s (ID: %s, severity: %s)",
             title,
@@ -455,8 +433,8 @@ class IncidentManager:
             severity,
         )
         return incident
-    
-    def resolve_incident(self, incident_id: str) -> Optional[Incident]:
+
+    def resolve_incident(self, incident_id: str) -> Incident | None:
         """Mark an incident as resolved."""
         incident = self.incidents.get(incident_id)
         if incident:
@@ -468,8 +446,8 @@ class IncidentManager:
                 incident_id,
             )
         return incident
-    
-    def get_active_incidents(self) -> List[dict]:
+
+    def get_active_incidents(self) -> list[dict]:
         """Get all active incidents summarized."""
         summaries = []
         for incident_id in self.active_incidents:
@@ -483,29 +461,29 @@ class IncidentManager:
                 "detected_at": incident.detected_at.isoformat(),
             })
         return summaries
-    
-    def find_active_by_correlation(self, correlation_key: str) -> Optional[Incident]:
+
+    def find_active_by_correlation(self, correlation_key: str) -> Incident | None:
         for incident_id in self.active_incidents:
             incident = self.incidents.get(incident_id)
             if incident is not None and incident.correlation_key == correlation_key:
                 return incident
         return None
 
-    def attach_event(self, incident_id: str, event: SecurityEvent) -> Optional[dict]:
+    def attach_event(self, incident_id: str, event: SecurityEvent) -> dict | None:
         incident = self.incidents.get(incident_id)
         if incident is None:
             return None
         incident.add_event(event)
         return incident.to_dict()
 
-    def get_incident(self, incident_id: str) -> Optional[dict]:
+    def get_incident(self, incident_id: str) -> dict | None:
         """Get detailed information about a specific incident."""
         incident = self.incidents.get(incident_id)
         if incident:
             return incident.to_dict()
         return None
 
-    def assign_incident(self, incident_id: str, operator_id: str) -> Optional[dict]:
+    def assign_incident(self, incident_id: str, operator_id: str) -> dict | None:
         """Assign an active incident to an operator."""
         incident = self.incidents.get(incident_id)
         if incident is None:
@@ -520,11 +498,11 @@ class IncidentManager:
 
 class ThreatIntel:
     """Integration with external threat intelligence feeds."""
-    
+
     @staticmethod
-    def check_ip_reputation(ip_address: str) -> Optional[dict]:
+    def check_ip_reputation(ip_address: str) -> dict | None:
         """Check IP address reputation against threat feeds.
-        
+
         Stub implementation - would integrate with:
         - AlienVault OTX
         - AbuseIPDB
@@ -537,11 +515,11 @@ class ThreatIntel:
             "categories": [],
             "last_checked": utcnow().isoformat(),
         }
-    
+
     @staticmethod
-    def check_domain_reputation(domain: str) -> Optional[dict]:
+    def check_domain_reputation(domain: str) -> dict | None:
         """Check domain reputation against threat feeds.
-        
+
         Stub implementation.
         """
         return {
@@ -556,9 +534,9 @@ class ThreatIntel:
 # Singleton instances
 # ---------------------------------------------------------------------------
 
-_threat_analyzer: Optional[ThreatAnalyzer] = None
-_defense_engine: Optional[DefenseEngine] = None
-_incident_manager: Optional[IncidentManager] = None
+_threat_analyzer: ThreatAnalyzer | None = None
+_defense_engine: DefenseEngine | None = None
+_incident_manager: IncidentManager | None = None
 
 
 def get_threat_analyzer(db_session) -> ThreatAnalyzer:
@@ -595,8 +573,8 @@ def assess_device_threat(mac_address: str, db_session) -> dict:
 
 def get_defense_recommendations(
     event_type: str,
-    device_info: Optional[dict] = None,
-) -> List[dict]:
+    device_info: dict | None = None,
+) -> list[dict]:
     """Get defense recommendations for an event type."""
     engine = get_defense_engine()
     return engine.get_recommendations(event_type, device_info)
@@ -647,7 +625,7 @@ INCIDENT_EVENT_TYPES = {
 }
 
 
-def register_event_for_incident(event: SecurityEvent) -> Optional[dict]:
+def register_event_for_incident(event: SecurityEvent) -> dict | None:
     """Correlate an emitted SecurityEvent into the incident manager.
 
     High/critical events and known wireless risk indicators open an incident
@@ -689,12 +667,12 @@ def register_event_for_incident(event: SecurityEvent) -> Optional[dict]:
     return incident.to_dict()
 
 
-def get_active_incidents_summary() -> List[dict]:
+def get_active_incidents_summary() -> list[dict]:
     """Get summary of all active security incidents."""
     manager = get_incident_manager()
     return manager.get_active_incidents()
 
 
-def check_ip_threat(ip_address: str) -> Optional[dict]:
+def check_ip_threat(ip_address: str) -> dict | None:
     """Check IP address against threat intelligence."""
     return ThreatIntel.check_ip_reputation(ip_address)

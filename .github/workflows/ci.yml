@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Lint
+        working-directory: backend
+        run: python -m ruff check
+      - name: Test
+        working-directory: backend
+        run: python -m pytest
+
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r windows-agent/requirements-dev.txt
+      - name: Lint
+        working-directory: windows-agent
+        run: python -m ruff check
+      - name: Test (Linux; Windows-only safety module ignored)
+        working-directory: windows-agent
+        run: python -m pytest --ignore=tests/test_safety.py
+
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install dependencies
+        working-directory: dashboard
+        run: npm ci
+      - name: Test
+        working-directory: dashboard
+        run: npm test
+      - name: Build
+        working-directory: dashboard
+        run: npm run build
+
+  e2e-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libx11-6 libxrandr2 libxext6 libxfixes3 libxcomposite1 libxdamage1
+          pip install -r backend/requirements-dev.txt -r windows-agent/requirements.txt
+      - name: Run real backend + agent E2E smoke
+        run: xvfb-run -a python scripts/smoke_e2e.py

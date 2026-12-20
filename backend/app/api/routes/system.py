@@ -24,13 +24,13 @@ from app.models.base import utcnow
 from app.schemas.security import OverviewOut, ScanJobOut, SecurityEventOut
 from app.services import audit
 from app.services.devices import resolve_agent
-from app.websocket.hub import envelope
 from app.services.service import (
+    get_status_sync,
+    restart_service_sync,
     start_service_sync,
     stop_service_sync,
-    restart_service_sync,
-    get_status_sync,
 )
+from app.websocket.hub import envelope
 
 logger = logging.getLogger("sentinel.system")
 
@@ -269,7 +269,7 @@ async def device_config_update(
         resource_id=device.device_id,
         ip_address=ip,
         user_agent=user_agent,
-        details={"keys": sorted(str(k) for k in config.keys()), "force": force},
+        details={"keys": sorted(str(k) for k in config), "force": force},
     )
     db.commit()
     return {"ok": True, "message": "Configuration update sent to device", "device_id": device_id}
@@ -306,7 +306,11 @@ async def device_ota_update(
         raise AppError(400, "invalid_ota", "'url' must be an https:// URL")
     if not isinstance(sha256, str) or len(sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha256):
         raise AppError(400, "invalid_ota", "'sha256' must be 64 hexadecimal characters")
-    if not isinstance(signature, str) or len(signature) < 64 or any(c not in "0123456789abcdefABCDEF" for c in signature):
+    if (
+        not isinstance(signature, str)
+        or len(signature) < 64
+        or any(c not in "0123456789abcdefABCDEF" for c in signature)
+    ):
         raise AppError(400, "invalid_ota", "'signature' must be a hexadecimal signature string")
 
     hub = request.app.state.hub
