@@ -237,18 +237,17 @@ brute-force RPC method, so the backend rejects `kind: "bruteforce"` with
 - [ ] Intrusion detection (connection patterns, new listeners)
 
 ## Phase 7 — Integration, tests, docs, deployment
-- [x] Protocol-only lab simulator (`scripts/simulate_lab.py`) — virtual agent +
-      virtual ESP32 speaking the real WS protocol
+- [x] Protocol-only ESP32 simulator (`scripts/simulate_esp32.py`)
 - [ ] End-to-end lab simulation mode with seeded demo data via real protocol
       (simulator exists, seeding script not written)
 - [x] Windows agent connectivity test
-- [ ] Frontend integration / component tests
+- [x] Frontend integration smoke test in Chromium (`scripts/smoke_dashboard.py`)
 - [x] Backend serves the built dashboard (`SENTINEL_DASHBOARD_DIST`, single origin)
 - [ ] Installation scripts; docker-compose validation (Docker not installed here,
       so compose cannot be tested locally)
-- [ ] CI workflow (lint + tests on push)
-- [ ] University demonstration guide
-- [ ] Performance check (dashboard bundle is 854 kB — code-splitting not done)
+- [x] CI workflow (lint + tests on push)
+- [x] University demonstration guide (`docs/submission-guide.md`)
+- [x] Dashboard bundle check after route splitting (314 kB entry, largest chunk 421 kB)
 
 ## Phase 8 — Threat Detection & Defense ✅
 - [x] Threat analyzer service (`backend/app/services/threat_detection.py`)
@@ -314,7 +313,8 @@ brute-force RPC method, so the backend rejects `kind: "bruteforce"` with
 - [x] Protocol-only virtual ESP32 simulator (`scripts/simulate_esp32.py`)
 - [x] CI workflow (`.github/workflows/ci.yml`): backend lint/tests, agent
       lint/tests, dashboard tests/build, E2E smoke under xvfb
-- [ ] Comprehensive integrated frontend E2E/browser suite
+- [x] Chromium login, live connection, all 13 routes, logout and protected redirect
+- [ ] Browser coverage for individual workflows beyond navigation
 - [ ] Agent reconnection behavior under additional network fault scenarios
 - [ ] Cross-browser dashboard compatibility check
 - [ ] Seeded full-lab demo scenario via real protocol (simulator exists)

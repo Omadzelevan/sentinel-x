@@ -1,0 +1,42 @@
+name: Windows release
+on:
+  push:
+    tags: ['v*-rc.*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Build agent and installer
+        run: ./installer/build.ps1
+      - name: Check CLI and compute SHA-256
+        working-directory: dist
+        run: |
+          ./SentinelXAgent.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Agent startup failed" }
+          Get-FileHash SentinelXAgent.exe,SENTINEL-X-Setup.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content SHA256SUMS.txt -Encoding ascii
+      - name: Publish Windows preview
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" --verify-tag --prerelease --repo "$env:GITHUB_REPOSITORY" --title "SENTINEL X $env:GITHUB_REF_NAME for Windows x64" --notes "Unsigned lab preview. The agent requires a configured backend. Install only on an authorized device. The installer offers a Windows service. Interactive installation and service operation still need manual verification." SentinelXAgent.exe SENTINEL-X-Setup.exe SHA256SUMS.txt

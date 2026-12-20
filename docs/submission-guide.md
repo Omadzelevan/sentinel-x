@@ -18,6 +18,23 @@ only** and uses passive observation / consented remote administration.
 The same checks are wired into GitHub Actions in `.github/workflows/ci.yml`
 (backend, agent, dashboard, and an `xvfb`-backed E2E smoke job).
 
+### Chromium smoke test
+
+After the production build, run these additional checks in the Python
+environment used for the agent and backend tests. CI also runs this test.
+Leave loopback ports 8127 and 5173 free.
+
+```bash
+python3 -m pip install playwright==1.55.0
+python3 -m playwright install --with-deps chromium
+python3 scripts/smoke_dashboard.py
+```
+
+The test uses a temporary SQLite database and Vite preview. It passed on
+Linux with system Chromium. It checks sign-in, the live connection, headings
+on all 13 routes, sign-out and redirection from the protected audit page.
+It uses the Playwright browser when Chromium is absent from PATH.
+
 **Not verified in this workspace (do not claim otherwise in the defense):**
 
 - ESP32-S3 N16R8 on physical hardware: flashing, passive Wi-Fi/BLE scans, TLS

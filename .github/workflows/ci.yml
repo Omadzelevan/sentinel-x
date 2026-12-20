@@ -71,3 +71,16 @@ jobs:
           pip install -r backend/requirements-dev.txt -r windows-agent/requirements.txt
       - name: Run real backend + agent E2E smoke
         run: xvfb-run -a python scripts/smoke_e2e.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build dashboard for browser smoke
+        working-directory: dashboard
+        run: npm ci && npm run build
+      - name: Check dashboard routes and session in Chromium
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          python scripts/smoke_dashboard.py

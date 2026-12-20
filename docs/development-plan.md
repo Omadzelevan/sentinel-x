@@ -8,7 +8,7 @@ honest about what is verified, so it can be submitted and defended.
 | Area | Code | Linux verification | Hardware/platform verification |
 | --- | --- | --- | --- |
 | Backend (FastAPI/SQLite/JWT/RBAC/WS) | done | 118 tests pass | n/a |
-| Dashboard (React/TS, 13 routes) | done | 9 tests + build pass | manual browser check |
+| Dashboard (React/TS, 13 routes) | done | 9 tests + build + Chromium smoke pass | manual browser check |
 | Windows agent + Windows Service mode | done | 44 passed, 2 skipped | **needs real Windows/SCM run** |
 | Installer v1.1.0 (Inno Setup) | source done | not buildable on Linux | **needs Windows/ISCC build + install test** |
 | ESP32-S3 N16R8 Arduino sketch | done | **compiles** with `arduino-cli` + core 4.0.0 | **needs flash/run on hardware** |
@@ -100,7 +100,7 @@ Owner: Windows 10/11 x64 machine required.
 
 - [ ] Intrusion detection: connection patterns and new-listener detection.
 - [ ] Opt-in brute-force simulation against a local mock login service only.
-- [ ] Frontend component/integration tests beyond unit tests.
+- [x] Chromium integration smoke test for all 13 routes and session lifecycle.
 - [ ] Docker Compose validation on a Docker-capable host.
 - [ ] Enclosure printed-fit verification with final board dimensions.
 - [ ] Per-session screen-frame subscription on the dashboard.
