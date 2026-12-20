@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 pytest.importorskip("tkinter")
-from usb_demo import desk  # noqa: E402
+from usb_demo import desk
 
 
 def test_marker(tmp_path):
