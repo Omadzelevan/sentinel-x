@@ -46,7 +46,8 @@ def wait_ready(process, url):
 
 def check_dashboard():
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        executable = os.environ.get("SENTINEL_BROWSER") or shutil.which("chromium")
+        browser = playwright.chromium.launch(executable_path=executable)
         page = browser.new_page()
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))

@@ -79,8 +79,9 @@ jobs:
       - name: Build dashboard for browser smoke
         working-directory: dashboard
         run: npm ci && npm run build
-      - name: Check dashboard routes and session in Chromium
+      - name: Install Playwright
+        run: python -m pip install playwright==1.55.0
+      - name: Check dashboard routes and session in Chrome
         run: |
-          python -m pip install playwright==1.55.0
-          python -m playwright install --with-deps chromium
-          python scripts/smoke_dashboard.py
+          google-chrome --version
+          SENTINEL_BROWSER="$(command -v google-chrome)" python scripts/smoke_dashboard.py
